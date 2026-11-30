@@ -52,13 +52,14 @@ import {
 const STORAGE_LEGACY_DRAFT = 'disasterpr-editor:draft';
 const STORAGE_STYLE = 'disasterpr-editor:output-style';
 const STORAGE_SETTINGS = 'disasterpr-editor:settings';
+const STORAGE_DESKTOP_HINT = 'disasterpr-editor:desktop-hint-dismissed';
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
   library: createLibrary(),
   tab: 'questions',
-  /** 開啟中的遊戲設定檔：{ doc, fileName, slots: [{ entryId, enabled }] } */
+  /** 開啟中的遊戲設定檔：{ doc, fileName, filePath, slots: [{ entryId, enabled }] }（filePath 只有桌面版從電腦讀取時才有） */
   settings: null,
   /** 目前編輯中的卡包 */
   get entry() {
@@ -1093,8 +1094,8 @@ function saveSettingsState() {
       storage.removeItem(STORAGE_SETTINGS);
       return;
     }
-    const { doc, fileName, slots } = state.settings;
-    storage.setItem(STORAGE_SETTINGS, JSON.stringify({ version: 1, text: doc.text, fileName, slots }));
+    const { doc, fileName, filePath, slots } = state.settings;
+    storage.setItem(STORAGE_SETTINGS, JSON.stringify({ version: 1, text: doc.text, fileName, filePath, slots }));
   } catch (err) {
     saveError = `無法儲存設定檔：${err.message}`;
     setSaveStatus('error');
@@ -1111,7 +1112,8 @@ function loadSettingsState() {
       const s = saved.slots?.[i];
       return { entryId: typeof s?.entryId === 'string' ? s.entryId : null, enabled: Boolean(s?.enabled) };
     });
-    return { doc, fileName: saved.fileName || 'settings.json', slots };
+    const filePath = typeof saved.filePath === 'string' ? saved.filePath : null;
+    return { doc, fileName: saved.fileName || 'settings.json', filePath, slots };
   } catch {
     return null;
   }
@@ -1129,7 +1131,7 @@ function openSettings() {
 }
 
 /** 讀取設定檔文字，將其中的卡包加入卡包庫 */
-function loadSettingsText(text, fileName, { open = true, errorNode = null } = {}) {
+function loadSettingsText(text, fileName, { open = true, errorNode = null, filePath = null, confirmMessage = null } = {}) {
   let doc;
   try {
     doc = parseSettings(text);
@@ -1140,14 +1142,14 @@ function loadSettingsText(text, fileName, { open = true, errorNode = null } = {}
     showError($('settings-load-error'), message);
     return false;
   }
-  if (state.settings && !confirm('已經有開啟中的設定檔，要改為開啟新的設定檔嗎？\n（卡包列表中的卡包會保留）')) return false;
+  if (state.settings && !confirm(confirmMessage ?? '已經有開啟中的設定檔，要改為開啟新的設定檔嗎？\n（卡包列表中的卡包會保留）')) return false;
 
   dropPristinePlaceholder();
   const { slots, added, reused } = linkSettingsToLibrary(state.library, doc);
   if (!getActiveEntry(state.library) || !getEntry(state.library, state.library.activeId)) {
     state.library.activeId = slots.find((x) => x.entryId)?.entryId ?? null;
   }
-  state.settings = { doc, fileName, slots };
+  state.settings = { doc, fileName, filePath, slots };
   saveSettingsState();
   resetFilters();
   renderAll();
@@ -1197,10 +1199,12 @@ function renderSettings() {
   const loaded = Boolean(state.settings);
   $('settings-empty').hidden = loaded;
   $('settings-loaded').hidden = !loaded;
-  if (!loaded) return;
+  if (!loaded) return renderDesktopSettings();
 
-  const { doc, fileName, slots } = state.settings;
+  const { doc, fileName, filePath, slots } = state.settings;
   const resolved = resolveSlots(state.library, doc, slots);
+  $('settings-source').hidden = !(desktop && filePath);
+  $('settings-source-path').textContent = filePath ?? '';
   $('settings-info').textContent =
     `設定檔「${fileName}」：${doc.pages.length} 個文字卡包欄位。為每個欄位選擇要放入的卡包，勾選「啟用」的欄位會在遊戲中使用。` +
     (doc.imagePageCount ? `圖片卡包（${doc.imagePageCount} 個欄位）目前無法編輯，會原樣保留。` : '');
@@ -1564,6 +1568,142 @@ async function loadMultiSettingsFile(file) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 桌面版：經使用者同意後從電腦中讀取設定檔                            */
+/* ------------------------------------------------------------------ */
+
+/** 桌面版（Electron）由 preload 提供；網頁版為 undefined */
+const desktop = window.desktop ?? null;
+let desktopConsent = false;
+
+function formatTime(ms) {
+  return new Date(ms).toLocaleString('zh-TW', { hour12: false });
+}
+
+async function renderDesktopSettings() {
+  if (!desktop) return;
+  $('desktop-settings').hidden = false;
+  try {
+    desktopConsent = (await desktop.info()).consent;
+  } catch { /* 忽略 */ }
+  $('desktop-revoke').hidden = !desktopConsent;
+}
+
+async function desktopLoad(read, { confirmMessage } = {}) {
+  // 已開啟設定檔時（重新讀取、開啟其他設定檔），錯誤改用提示訊息顯示
+  const errorNode = state.settings ? null : $('desktop-error');
+  const fail = (message) => (errorNode ? showError(errorNode, message) : toast(message), false);
+  if (errorNode) showError(errorNode, null);
+  let file;
+  try {
+    file = await read();
+  } catch (err) {
+    return fail(`無法讀取設定檔：${cleanIpcError(err)}`);
+  }
+  if (!file) return false;
+  $('desktop-found').hidden = true;
+  return loadSettingsText(file.text, file.name, { filePath: file.path, errorNode, confirmMessage });
+}
+
+/** Electron 會在錯誤訊息前加上 "Error invoking remote method …: Error: " */
+function cleanIpcError(err) {
+  return String(err?.message ?? err).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
+}
+
+async function desktopFind() {
+  const errorNode = $('desktop-error');
+  const list = $('desktop-found');
+  showError(errorNode, null);
+  list.hidden = true;
+  let result;
+  try {
+    result = await desktop.findSettings();
+  } catch (err) {
+    showError(errorNode, `搜尋設定檔時發生錯誤：${cleanIpcError(err)}`);
+    return;
+  }
+  renderDesktopSettings();
+  if (!result.consent) {
+    showError(errorNode, '你沒有允許讀取，因此沒有讀取任何檔案。也可以按「自行選擇檔案…」或使用下方的開啟／貼上方式。');
+    return;
+  }
+  const { files } = result;
+  if (!files.length) {
+    showError(errorNode, '找不到遊戲的設定檔。請確認遊戲至少啟動過一次，或按「自行選擇檔案…」手動指定。');
+    return;
+  }
+  if (files.length === 1) {
+    await desktopLoad(() => desktop.readSettings(files[0].path));
+    return;
+  }
+  list.replaceChildren(
+    el('li', { class: 'hint' }, `找到 ${files.length} 個設定檔（由新到舊），請選擇要讀取哪一個：`),
+    ...files.map((f) => {
+      const btn = el('button', { type: 'button', textContent: '讀取' });
+      btn.addEventListener('click', () => desktopLoad(() => desktop.readSettings(f.path)));
+      return el('li', {},
+        el('span', { class: 'found-text' },
+          el('strong', {}, f.label), `・修改於 ${formatTime(f.mtimeMs)}`, el('br'), el('code', {}, f.path)),
+        btn);
+    }),
+  );
+  list.hidden = false;
+}
+
+async function desktopReload() {
+  const { filePath } = state.settings ?? {};
+  if (!filePath) return;
+  // 主程序只允許讀取本次執行中搜尋到或選擇的檔案；重新啟動後需要重新搜尋（會依設定詢問同意），
+  // 找不到時再請使用者自行選擇
+  const ok = await desktopLoad(async () => {
+    try {
+      return await desktop.readSettings(filePath);
+    } catch { /* 尚未取得讀取許可 */ }
+    const found = await desktop.findSettings();
+    if (found.files.some((f) => f.path === filePath)) return desktop.readSettings(filePath);
+    if (found.consent) toast('原本的位置找不到設定檔，請自行選擇檔案');
+    return desktop.chooseSettings(filePath);
+  }, { confirmMessage: '要重新讀取設定檔嗎？\n欄位對應會改為檔案目前的內容（卡包列表中的卡包會保留）。' });
+  if (ok) toast('已重新讀取設定檔');
+}
+
+/** 網頁版在電腦上開啟時判斷為桌面用戶（排除手機、平板，包含回報為 Mac 的 iPad） */
+function isDesktopBrowser() {
+  const uaData = navigator.userAgentData;
+  if (uaData?.platform) return !uaData.mobile && ['Windows', 'macOS', 'Linux'].includes(uaData.platform);
+  const ua = navigator.userAgent;
+  if (/Android|iPhone|iPad|iPod|Mobile|Tablet|CrOS/i.test(ua)) return false;
+  if (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return false;
+  return /Windows|Macintosh|Linux/.test(ua);
+}
+
+/** 網頁版：提示電腦使用者有桌面版 */
+function initDesktopHint() {
+  if (desktop || storage.getItem(STORAGE_DESKTOP_HINT) || !isDesktopBrowser()) return;
+  $('desktop-hint').hidden = false;
+  $('desktop-hint-close').addEventListener('click', () => {
+    $('desktop-hint').hidden = true;
+    storage.trySet(STORAGE_DESKTOP_HINT, '1');
+  });
+}
+
+function initDesktop() {
+  initDesktopHint();
+  if (!desktop) return;
+  document.documentElement.dataset.desktop = 'true';
+  $('desktop-find').addEventListener('click', desktopFind);
+  $('desktop-choose').addEventListener('click', () => desktopLoad(() => desktop.chooseSettings()));
+  $('desktop-revoke').addEventListener('click', async () => {
+    await desktop.revokeConsent();
+    toast('已取消記住的同意，下次搜尋時會再次詢問');
+    renderDesktopSettings();
+  });
+  $('settings-reload').addEventListener('click', desktopReload);
+  $('settings-reveal').addEventListener('click', () => {
+    if (state.settings?.filePath) desktop.revealSettings(state.settings.filePath);
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /* 啟動                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -1712,6 +1852,7 @@ function init() {
     if ($('save-status').dataset.status === 'pending') saveNow();
   });
 
+  initDesktop();
   bindListEditing();
   bindAddForms();
   selectTab('questions');

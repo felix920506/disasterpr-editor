@@ -271,6 +271,8 @@ button.danger:hover { background: var(--error-soft); border-color: var(--error);
 }
 .notice ul { margin: 0; padding-left: 1.2em; }
 .notice button { min-height: 28px; padding: 0 10px; flex: none; }
+.notice a { color: inherit; font-weight: 600; }
+#desktop-hint + .notices { padding-top: 8px; }
 
 /* ---------- 分頁 ---------- */
 
@@ -419,6 +421,14 @@ select {
 }
 
 .dialog-section { display: flex; flex-direction: column; gap: 10px; }
+
+/* 桌面版：從電腦中讀取設定檔 */
+.desktop-box { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; }
+.found-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.found-list li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.found-list .found-text { flex: 1 1 240px; min-width: 0; }
+.found-list code, .desktop-source code { overflow-wrap: anywhere; }
+.desktop-source { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .slot-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; }
 .slot {
   display: grid; grid-template-columns: 4.5em minmax(0, 1fr) auto auto; gap: 4px 10px; align-items: center;

@@ -1,10 +1,53 @@
 {
   "name": "disasterpr-editor",
+  "productName": "災難公關卡包編輯器",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "災難公關卡包編輯器",
+  "main": "desktop/main.js",
   "scripts": {
     "test": "node --test tests/",
-    "start": "python3 -m http.server 8000"
+    "start": "python3 -m http.server 8000",
+    "desktop": "electron .",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "io.github.felix920506.disasterpr-editor",
+    "productName": "DisasterPR Editor",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "index.html",
+      "css/**",
+      "js/**",
+      "assets/**",
+      "desktop/**",
+      "package.json"
+    ],
+    "win": {
+      "target": ["nsis", "portable"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "mac": {
+      "target": ["dmg", "zip"],
+      "category": "public.app-category.utilities"
+    },
+    "linux": {
+      "target": ["AppImage", "deb"],
+      "category": "Utility"
+    }
   }
 }

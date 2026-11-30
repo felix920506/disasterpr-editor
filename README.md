@@ -19,6 +19,7 @@
 | 舊版輸出（直接輸出 Unicode 字元） | ✅ 支援 |
 | 圖片卡包 | ⏳ 尚未支援（匯入時會原樣保留圖片內容，但無法編輯） |
 | 遊戲設定檔 `settings.json`（文字卡包欄位） | ✅ 支援 |
+| 桌面版：經同意後自動尋找並讀取本機的遊戲設定檔 | ✅ 支援（Windows／macOS／Linux） |
 
 匯入時新舊兩種格式都可以讀取，並會顯示偵測到的格式；匯出時可選擇新版或舊版，選擇會記在瀏覽器中。
 
@@ -59,6 +60,27 @@
 - 欄位數量維持原檔的數量；圖片卡包欄位（`imageDeckShelfData`）原樣保留。
 - 若欄位對應的卡包已從列表刪除，下載時該欄位保留設定檔原本的內容。
 
+### 桌面版
+
+桌面版（Electron）直接使用與網頁版相同的介面檔案（`index.html`、`css`、`js`、`assets`），只多了讀取本機設定檔的功能：
+
+- 在「遊戲設定檔」對話框按「從電腦中尋找」。第一次會跳出系統對話框，列出要搜尋的位置並詢問是否允許；可勾選「記住我的選擇」，之後可按「取消記住的同意」撤銷。
+- 找到一個設定檔時直接讀取；找到多個時（例如多個 CrossOver 容器）依修改時間列出，由使用者選擇。找不到時可按「自行選擇檔案…」。
+- 只會讀取，不會修改或上傳。編輯完成後一樣用「下載設定檔」另存，再自行替換原檔。
+- 從電腦讀取的設定檔會記住來源路徑，可在對話框中「重新讀取」（例如在遊戲中改過設定後）或「在資料夾中顯示」。
+- 主程序只允許介面讀取「搜尋到的」或「使用者在系統對話框中親自選擇的」檔案。
+
+搜尋位置（`desktop/gamepaths.js`）：
+
+| 平台 | 位置 |
+| --- | --- |
+| Windows | `%USERPROFILE%\AppData\LocalLow\TamaniDamani\DisasterPRPlus\settings.json` |
+| macOS（CrossOver） | `~/Library/Application Support/CrossOver/Bottles/*/drive_c/users/*/AppData/LocalLow/TamaniDamani/DisasterPRPlus/settings.json` |
+| Linux（Steam Proton） | `<Steam 遊戲庫>/steamapps/compatdata/*/pfx/drive_c/users/steamuser/AppData/LocalLow/TamaniDamani/DisasterPRPlus/settings.json`（Steam 位置包含 `~/.local/share/Steam`、`~/.steam/steam`、Flatpak、Snap，以及 `libraryfolders.vdf` 中的其他遊戲庫） |
+| 其他 | Wine（`$WINEPREFIX` 或 `~/.wine`）；原生版的 `~/Library/Application Support/TamaniDamani/DisasterPRPlus`、`~/.config/unity3d/TamaniDamani/DisasterPRPlus` |
+
+Windows 與 Linux 的位置是依 Unity 的 `persistentDataPath` 慣例推得，尚未在實機上確認。
+
 ### 儲存
 
 所有卡包會自動儲存在瀏覽器的 Local Storage（鍵名 `disasterpr-editor:library`，開啟中的設定檔為 `disasterpr-editor:settings`），重新整理或關閉頁面都不會遺失，左側列表下方會顯示儲存狀態。
@@ -77,6 +99,10 @@ js/cardpack.js      核心業務邏輯：單一卡包的解析、驗證、輸出
 js/library.js       多卡包管理與儲存（不依賴 DOM，儲存空間可替換）
 js/settings.js      遊戲設定檔的解析與輸出（不依賴 DOM）
 js/app.js           編輯器介面
+desktop/main.js     桌面版主程序（app:// 協定載入網頁介面、讀取設定檔的同意與 IPC）
+desktop/preload.cjs 桌面版預載腳本（提供 window.desktop）
+desktop/gamepaths.js 尋找遊戲設定檔位置（不依賴 Electron）
+build/icon.png      桌面版圖示
 tests/              核心邏輯的單元測試（node:test）
 ```
 
@@ -152,7 +178,12 @@ ES Module 無法從 `file://` 載入，請用本機伺服器開啟：
 ```sh
 npm start          # 等同 python3 -m http.server 8000，然後開啟 http://localhost:8000
 npm test           # 執行單元測試（需要 Node.js 20 以上）
+npm install        # 安裝桌面版開發工具（Electron、electron-builder）
+npm run desktop    # 以桌面版開啟
+npm run dist       # 建置目前平台的安裝檔到 dist/（也可用 dist:win、dist:mac、dist:linux）
 ```
+
+`.github/workflows/desktop.yml` 會在推送 `v*` 標籤或手動執行時，於 Windows、macOS、Linux 建置未簽章的安裝檔並上傳為 Actions artifact（不會自動發布）。未簽章的 macOS 版第一次開啟需要按右鍵 →「打開」，Windows 可能出現 SmartScreen 警告。
 
 ## 部署到 GitHub Pages
 

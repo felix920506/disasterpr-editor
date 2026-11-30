@@ -52,6 +52,7 @@ import {
 const STORAGE_LEGACY_DRAFT = 'disasterpr-editor:draft';
 const STORAGE_STYLE = 'disasterpr-editor:output-style';
 const STORAGE_SETTINGS = 'disasterpr-editor:settings';
+const STORAGE_DESKTOP_HINT = 'disasterpr-editor:desktop-hint-dismissed';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1665,7 +1666,28 @@ async function desktopReload() {
   if (ok) toast('已重新讀取設定檔');
 }
 
+/** 網頁版在電腦上開啟時判斷為桌面用戶（排除手機、平板，包含回報為 Mac 的 iPad） */
+function isDesktopBrowser() {
+  const uaData = navigator.userAgentData;
+  if (uaData?.platform) return !uaData.mobile && ['Windows', 'macOS', 'Linux'].includes(uaData.platform);
+  const ua = navigator.userAgent;
+  if (/Android|iPhone|iPad|iPod|Mobile|Tablet|CrOS/i.test(ua)) return false;
+  if (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return false;
+  return /Windows|Macintosh|Linux/.test(ua);
+}
+
+/** 網頁版：提示電腦使用者有桌面版 */
+function initDesktopHint() {
+  if (desktop || storage.getItem(STORAGE_DESKTOP_HINT) || !isDesktopBrowser()) return;
+  $('desktop-hint').hidden = false;
+  $('desktop-hint-close').addEventListener('click', () => {
+    $('desktop-hint').hidden = true;
+    storage.trySet(STORAGE_DESKTOP_HINT, '1');
+  });
+}
+
 function initDesktop() {
+  initDesktopHint();
   if (!desktop) return;
   document.documentElement.dataset.desktop = 'true';
   $('desktop-find').addEventListener('click', desktopFind);

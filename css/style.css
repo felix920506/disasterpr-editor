@@ -271,6 +271,8 @@ button.danger:hover { background: var(--error-soft); border-color: var(--error);
 }
 .notice ul { margin: 0; padding-left: 1.2em; }
 .notice button { min-height: 28px; padding: 0 10px; flex: none; }
+.notice a { color: inherit; font-weight: 600; }
+#desktop-hint + .notices { padding-top: 8px; }
 
 /* ---------- 分頁 ---------- */
 

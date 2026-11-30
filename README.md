@@ -70,6 +70,8 @@
 - 從電腦讀取的設定檔會記住來源路徑，可在對話框中「重新讀取」（例如在遊戲中改過設定後）或「在資料夾中顯示」。
 - 主程序只允許介面讀取「搜尋到的」或「使用者在系統對話框中親自選擇的」檔案。
 
+網頁版在電腦（Windows／macOS／Linux）的瀏覽器開啟時，頁面上方會顯示一則提示，連到最新的 GitHub Release 下載桌面版；按「不再顯示」後記在 Local Storage（`disasterpr-editor:desktop-hint-dismissed`）。手機與平板不會顯示。
+
 搜尋位置（`desktop/gamepaths.js`）：
 
 | 平台 | 位置 |
@@ -183,7 +185,7 @@ npm run desktop    # 以桌面版開啟
 npm run dist       # 建置目前平台的安裝檔到 dist/（也可用 dist:win、dist:mac、dist:linux）
 ```
 
-`.github/workflows/desktop.yml` 會在推送 `v*` 標籤或手動執行時，於 Windows、macOS、Linux 建置未簽章的安裝檔並上傳為 Actions artifact（不會自動發布）。未簽章的 macOS 版第一次開啟需要按右鍵 →「打開」，Windows 可能出現 SmartScreen 警告。
+`.github/workflows/desktop.yml` 會在推送 `v*` 標籤或手動執行時，於 Windows、macOS、Linux 建置未簽章的安裝檔並上傳為 Actions artifact；推送 `v*` 標籤時另外建立 GitHub Release 並附上安裝檔。未簽章的 macOS 版第一次開啟需要按右鍵 →「打開」，Windows 可能出現 SmartScreen 警告。
 
 ## 部署到 GitHub Pages
 

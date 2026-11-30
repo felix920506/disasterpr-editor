@@ -16,14 +16,24 @@
       <h1>災難公關卡包編輯器</h1>
     </div>
     <nav class="actions">
-      <button type="button" id="btn-new">新卡包</button>
-      <button type="button" id="btn-import">匯入</button>
-      <button type="button" id="btn-export" class="primary">匯出</button>
+      <button type="button" id="btn-import">匯入卡包</button>
+      <button type="button" id="btn-export" class="primary">匯出此卡包</button>
     </nav>
   </header>
 
-  <main>
-    <div id="notices" class="notices" aria-live="polite"></div>
+  <div id="notices" class="notices" aria-live="polite"></div>
+
+  <div class="layout">
+  <aside class="card sidebar" aria-labelledby="pack-list-title">
+    <div class="sidebar-head">
+      <h2 id="pack-list-title">我的卡包 <span class="badge" id="pack-count">0</span></h2>
+      <button type="button" id="btn-new">＋ 新增</button>
+    </div>
+    <ul class="pack-list" id="pack-list"></ul>
+    <p class="save-status" id="save-status" role="status"></p>
+  </aside>
+
+  <main class="editor">
 
     <section class="card pack-info" aria-labelledby="pack-info-title">
       <h2 id="pack-info-title" class="visually-hidden">卡包資訊</h2>
@@ -38,6 +48,10 @@
         <div><dt>題目</dt><dd id="stat-questions">0</dd></div>
         <div><dt>答案</dt><dd id="stat-answers">0</dd></div>
       </dl>
+      <div class="pack-actions">
+        <button type="button" id="btn-duplicate">複製卡包</button>
+        <button type="button" id="btn-delete" class="danger">刪除卡包</button>
+      </div>
     </section>
 
     <section class="card validation" id="validation" hidden>
@@ -88,21 +102,23 @@
       <p class="empty" id="answers-empty">還沒有答案。在上方輸入文字新增，或使用「批次新增」。</p>
     </section>
   </main>
+  </div>
 
   <footer class="footer">
-    <p>目前支援遊戲「匯入／匯出」的文字卡包格式。圖片卡包與遊戲存檔格式尚未支援。內容會自動暫存在此瀏覽器中。</p>
+    <p>目前支援遊戲「匯入／匯出」的文字卡包格式。圖片卡包與遊戲存檔格式尚未支援。</p>
+    <p>所有卡包會自動儲存在此瀏覽器的 Local Storage，不會上傳到任何伺服器。清除瀏覽器資料或更換瀏覽器、裝置後就看不到了，重要的卡包請記得匯出備份。</p>
   </footer>
 
   <!-- 匯入 -->
   <dialog id="dlg-import" aria-labelledby="dlg-import-title">
     <form method="dialog" class="dialog-body">
       <h2 id="dlg-import-title">匯入卡包</h2>
-      <p class="hint">貼上從遊戲匯出的卡包內容。新版（<code>\uXXXX</code>）與舊版（原始字元）格式都可以匯入。</p>
+      <p class="hint">貼上從遊戲匯出的卡包內容，匯入後會新增為一個新的卡包，不會覆蓋現有卡包。新版（<code>\uXXXX</code>）與舊版（原始字元）格式都可以匯入。一次選擇或拖放多個檔案時，每個檔案會各自成為一個卡包。</p>
       <textarea id="import-text" rows="10" spellcheck="false" placeholder='{"mode":"general","label":"…","answers":[…],"questions":[…]}'></textarea>
       <p class="field-error" id="import-error" role="alert" hidden></p>
       <div class="dialog-actions">
         <button type="button" id="import-paste">從剪貼簿貼上</button>
-        <label class="button">開啟檔案<input type="file" id="import-file" accept=".json,.txt,text/plain,application/json" hidden></label>
+        <label class="button">開啟檔案<input type="file" id="import-file" accept=".json,.txt,text/plain,application/json" multiple hidden></label>
         <span class="spacer"></span>
         <button value="cancel" formnovalidate>取消</button>
         <button type="button" id="import-confirm" class="primary">匯入</button>

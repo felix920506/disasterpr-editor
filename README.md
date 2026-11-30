@@ -10,6 +10,8 @@
 | --- | --- |
 | 文字卡包（答案、題目） | ✅ 支援 |
 | 遊戲「匯入／匯出」格式（剪貼簿，單一卡包） | ✅ 支援 |
+| 同時編輯多個卡包，分別匯入／匯出 | ✅ 支援 |
+| 儲存在瀏覽器 Local Storage | ✅ 支援（自動儲存） |
 | 新版輸出（非 ASCII 字元轉為 `\uXXXX`） | ✅ 支援（預設） |
 | 舊版輸出（直接輸出 Unicode 字元） | ✅ 支援 |
 | 圖片卡包 | ⏳ 尚未支援（匯入時會原樣保留圖片內容，但無法編輯） |
@@ -28,20 +30,29 @@
 
 ## 使用方式
 
-1. 在遊戲中匯出卡包（會複製到剪貼簿），在編輯器按「匯入」貼上。也可以開啟檔案或直接把檔案拖進頁面。
+1. 在遊戲中匯出卡包（會複製到剪貼簿），在編輯器按「匯入卡包」貼上。也可以開啟檔案或直接把檔案拖進頁面；一次選多個檔案時，每個檔案各自成為一個卡包。匯入的卡包一律新增到「我的卡包」列表，不會覆蓋現有卡包。
 2. 編輯題目與答案。可使用「批次新增」一次貼上多行：
    - 答案：每行一個。
    - 題目：每行一個，用 `___`（3 個以上的半形或全形底線）表示填答處，例如 `今天的___要感謝___。`、`___是誰的錯？`。
-3. 按「匯出」，選擇格式後複製到剪貼簿，再到遊戲中匯入。
+3. 在左側「我的卡包」列表切換要編輯的卡包，可新增、複製、刪除（刪除後可在提示中按「復原」）。
+4. 按「匯出此卡包」，選擇格式後複製到剪貼簿，再到遊戲中匯入。
 
-編輯中的內容會自動暫存在瀏覽器（localStorage），重新整理頁面不會遺失。
+### 儲存
+
+所有卡包會自動儲存在瀏覽器的 Local Storage（鍵名 `disasterpr-editor:library`），重新整理或關閉頁面都不會遺失，左側列表下方會顯示儲存狀態。
+
+- 資料只存在目前這個瀏覽器，不會上傳；清除瀏覽器資料、換瀏覽器或裝置就看不到，重要的卡包請匯出備份。
+- 同時開多個分頁時，任一分頁的修改會同步到其他分頁。
+- 儲存空間不足或瀏覽器禁止使用 Local Storage（例如部分隱私模式）時，會顯示警告。
+- 舊版編輯器暫存的單一卡包會在第一次開啟時自動移到卡包列表。
 
 ## 專案結構
 
 ```
 index.html          頁面
 css/style.css       樣式（支援深色模式）
-js/cardpack.js      核心業務邏輯（不依賴 DOM，可獨立使用）
+js/cardpack.js      核心業務邏輯：單一卡包的解析、驗證、輸出（不依賴 DOM）
+js/library.js       多卡包管理與儲存（不依賴 DOM，儲存空間可替換）
 js/app.js           編輯器介面
 tests/              核心邏輯的單元測試（node:test）
 ```
@@ -76,6 +87,21 @@ const legacy = serializePack(pack, { style: 'raw' }); // 舊版樣式
 | `validatePack(pack)` / `validateAnswer(s)` / `validateQuestion(q)` | 驗證 |
 | `questionToText(q, blank)` / `parseQuestionText(line)` | 題目與 `今天的___要感謝___。` 文字互轉 |
 | `parseAnswerLines(text)` / `parseQuestionLines(text)` | 解析多行文字（批次新增用） |
+
+## 卡包庫模組 `js/library.js`
+
+管理多個卡包並存入任何提供 `getItem` / `setItem` 的儲存空間（瀏覽器中為 `localStorage`）。
+
+```js
+import { createLibrary, addPack, getActiveEntry, saveLibrary, loadLibrary } from './js/library.js';
+
+const lib = loadLibrary(localStorage)?.library ?? createLibrary();
+addPack(lib, parsePack(text).pack);   // 新增並設為目前卡包
+getActiveEntry(lib).pack.answers.push('新答案');
+saveLibrary(localStorage, lib);       // 空間不足時丟出 CardPackError
+```
+
+主要 API：`createLibrary`、`addPack`、`getEntry`、`getActiveEntry`、`setActive`、`removeEntry`、`insertEntry`、`duplicateEntry`、`touchEntry`、`serializeLibrary`、`parseLibrary`、`loadLibrary`、`saveLibrary`。讀取時損毀的單一卡包會被略過並回報數量。
 
 未知欄位（包含圖片卡包內容）會原樣保留，匯出時接在已知欄位之後，因此「匯入 → 不修改 → 匯出」會得到與原文完全相同的內容。
 

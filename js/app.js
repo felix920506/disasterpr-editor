@@ -1,5 +1,5 @@
 /**
- * 卡包編輯器介面。所有卡包相關的業務邏輯都在 cardpack.js，本檔只處理畫面與互動。
+ * 卡包編輯器介面。卡包業務邏輯在 cardpack.js，多卡包管理與儲存在 library.js，本檔只處理畫面與互動。
  */
 import {
   OutputStyle,
@@ -18,50 +18,154 @@ import {
   parseQuestionLines,
   timestampToDate,
 } from './cardpack.js';
+import {
+  DEFAULT_LIBRARY_KEY,
+  createLibrary,
+  addPack,
+  getActiveEntry,
+  getEntry,
+  setActive,
+  removeEntry,
+  insertEntry,
+  duplicateEntry,
+  touchEntry,
+  loadLibrary,
+  saveLibrary,
+} from './library.js';
 
-const STORAGE_DRAFT = 'disasterpr-editor:draft';
+const STORAGE_LEGACY_DRAFT = 'disasterpr-editor:draft';
 const STORAGE_STYLE = 'disasterpr-editor:output-style';
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
-  pack: createPack(),
-  /** 最近一次匯入時偵測到的格式 */
-  importedStyle: null,
+  library: createLibrary(),
   tab: 'questions',
+  /** 目前編輯中的卡包 */
+  get entry() {
+    return ensureActiveEntry();
+  },
+  get pack() {
+    return this.entry.pack;
+  },
+  /** 此卡包匯入時偵測到的格式 */
+  get importedStyle() {
+    return this.entry.importedStyle;
+  },
 };
 
+/** 確保卡包庫至少有一個卡包並已選取 */
+function ensureActiveEntry() {
+  const lib = state.library;
+  let entry = getActiveEntry(lib);
+  if (!entry) entry = addPack(lib, createPack());
+  lib.activeId = entry.id;
+  return entry;
+}
+
 /* ------------------------------------------------------------------ */
-/* 儲存                                                                */
+/* 儲存（Browser Local Storage）                                       */
 /* ------------------------------------------------------------------ */
 
+/** Local Storage 包裝：在無法使用（隱私模式、被封鎖）時不會讓頁面壞掉 */
 const storage = {
-  get(key) {
+  available: (() => {
+    try {
+      const k = '__disasterpr-editor-test__';
+      localStorage.setItem(k, k);
+      localStorage.removeItem(k);
+      return true;
+    } catch {
+      return false;
+    }
+  })(),
+  getItem(key) {
     try { return localStorage.getItem(key); } catch { return null; }
   },
-  set(key, value) {
-    try { localStorage.setItem(key, value); } catch { /* 無法儲存時忽略 */ }
+  setItem(key, value) {
+    localStorage.setItem(key, value);
+  },
+  removeItem(key) {
+    try { localStorage.removeItem(key); } catch { /* 忽略 */ }
+  },
+  trySet(key, value) {
+    try { localStorage.setItem(key, value); } catch { /* 忽略 */ }
   },
 };
 
 let saveTimer = 0;
+let saveError = null;
+let lastSavedAt = null;
+
 function scheduleSave() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => storage.set(STORAGE_DRAFT, JSON.stringify(state.pack)), 300);
+  setSaveStatus('pending');
+  saveTimer = setTimeout(saveNow, 400);
 }
 
-function loadDraft() {
-  const raw = storage.get(STORAGE_DRAFT);
-  if (!raw) return null;
+function saveNow() {
+  clearTimeout(saveTimer);
+  if (!storage.available) {
+    setSaveStatus('unavailable');
+    return false;
+  }
   try {
-    return fromJSON(JSON.parse(raw)).pack;
-  } catch {
-    return null;
+    saveLibrary(storage, state.library);
+    saveError = null;
+    lastSavedAt = new Date();
+    setSaveStatus('saved');
+    return true;
+  } catch (err) {
+    saveError = err.message;
+    setSaveStatus('error');
+    return false;
   }
 }
 
+function setSaveStatus(status) {
+  const node = $('save-status');
+  node.dataset.status = status;
+  node.textContent = {
+    pending: '儲存中…',
+    saved: `已儲存於此瀏覽器（${lastSavedAt?.toLocaleTimeString('zh-TW', { timeStyle: 'short' }) ?? ''}）`,
+    error: `⚠ ${saveError}。請先匯出備份！`,
+    unavailable: '⚠ 此瀏覽器無法使用 Local Storage（可能是隱私模式），關閉頁面後內容會遺失。',
+  }[status];
+}
+
+/** 讀取卡包庫；若只有舊版單一草稿，會轉移到卡包庫 */
+function loadFromStorage() {
+  const messages = [];
+  let result = null;
+  try {
+    result = loadLibrary(storage);
+  } catch (err) {
+    messages.push(`無法讀取已儲存的卡包：${err.message}`);
+    // 保留損毀資料，避免被覆蓋後無法救回
+    storage.trySet(`${DEFAULT_LIBRARY_KEY}:corrupt-${Date.now()}`, storage.getItem(DEFAULT_LIBRARY_KEY) ?? '');
+  }
+  if (result) {
+    state.library = result.library;
+    if (result.skipped) messages.push(`有 ${result.skipped} 個已儲存的卡包資料損毀，已略過`);
+  }
+
+  const legacy = storage.getItem(STORAGE_LEGACY_DRAFT);
+  if (legacy) {
+    try {
+      const { pack } = fromJSON(JSON.parse(legacy));
+      if (packHasContent(pack)) {
+        addPack(state.library, pack);
+        messages.push('已將舊版編輯器暫存的卡包移到卡包列表');
+      }
+    } catch { /* 舊草稿損毀，略過 */ }
+  }
+  ensureActiveEntry();
+  if (legacy !== null && saveNow()) storage.removeItem(STORAGE_LEGACY_DRAFT);
+  return messages;
+}
+
 function getPreferredStyle() {
-  const s = storage.get(STORAGE_STYLE);
+  const s = storage.getItem(STORAGE_STYLE);
   return s === OutputStyle.RAW ? OutputStyle.RAW : OutputStyle.ESCAPED;
 }
 
@@ -201,11 +305,104 @@ function renderAll() {
   refresh({ save: false });
 }
 
-/** 內容變更後：更新統計、驗證、暫存 */
+/** 內容變更後：更新統計、驗證、卡包列表、暫存 */
 function refresh({ save = true } = {}) {
+  if (save) touchEntry(state.entry);
   renderStats();
   applyValidation();
+  renderPackList();
   if (save) scheduleSave();
+}
+
+/* ------------------------------------------------------------------ */
+/* 卡包列表                                                            */
+/* ------------------------------------------------------------------ */
+
+function packDisplayName(pack) {
+  return pack.label.trim() || '（未命名卡包）';
+}
+
+function renderPackList() {
+  const { library } = state;
+  const activeId = state.entry.id;
+  $('pack-count').textContent = library.entries.length;
+  // 只剩一個空白卡包時，刪除沒有意義
+  $('btn-delete').disabled = library.entries.length === 1 && !packHasContent(state.pack);
+  $('pack-list').replaceChildren(...library.entries.map((entry) => {
+    const { pack } = entry;
+    const errors = validatePack(pack).filter((x) => x.severity === Severity.ERROR).length;
+    const btn = el('button', {
+      type: 'button',
+      class: 'pack-item',
+      dataset: { id: entry.id },
+    },
+      el('span', { class: 'pack-name', textContent: packDisplayName(pack) }),
+      el('span', { class: 'pack-sub' },
+        `${pack.questions.length} 題・${pack.answers.length} 答`,
+        ...(errors ? [el('span', { class: 'pack-err', textContent: `${errors} 個錯誤` })] : []),
+      ),
+    );
+    if (entry.id === activeId) btn.setAttribute('aria-current', 'true');
+    return el('li', {}, btn);
+  }));
+}
+
+function resetFilters() {
+  $('filter-questions').value = '';
+  $('filter-answers').value = '';
+}
+
+/** 切換到指定卡包 */
+function switchPack(id) {
+  if (id === state.entry.id) return;
+  setActive(state.library, id);
+  resetFilters();
+  renderAll();
+  scheduleSave();
+  document.querySelector('.editor').scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+function newPack() {
+  addPack(state.library, createPack());
+  resetFilters();
+  renderAll();
+  scheduleSave();
+  $('pack-label').focus();
+  toast('已新增卡包');
+}
+
+function duplicateCurrentPack() {
+  duplicateEntry(state.library, state.entry.id);
+  resetFilters();
+  renderAll();
+  scheduleSave();
+  toast(`已複製為「${packDisplayName(state.pack)}」`);
+}
+
+function deleteCurrentPack() {
+  const { entry } = state;
+  const name = packDisplayName(entry.pack);
+  if (packHasContent(entry.pack) &&
+      !confirm(`確定要刪除卡包「${name}」嗎？\n（刪除後可在提示中按「復原」，建議先匯出備份）`)) return;
+  const removed = removeEntry(state.library, entry.id);
+  const placeholder = state.library.entries.length === 0 ? ensureActiveEntry() : null;
+  resetFilters();
+  renderAll();
+  scheduleSave();
+  toast(`已刪除卡包「${name}」`, {
+    label: '復原',
+    run() {
+      // 若刪除時自動補上的空白卡包仍未使用，一併移除
+      if (placeholder && getEntry(state.library, placeholder.id) && !packHasContent(placeholder.pack)) {
+        removeEntry(state.library, placeholder.id);
+      }
+      insertEntry(state.library, removed.entry, removed.index);
+      state.library.activeId = removed.entry.id;
+      resetFilters();
+      renderAll();
+      scheduleSave();
+    },
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -504,14 +701,26 @@ async function pasteFromClipboard() {
   }
 }
 
-async function importFile(file) {
-  if (!file) return;
+async function readFileToTextarea(file) {
   try {
     $('import-text').value = await file.text();
     showError($('import-error'), null);
   } catch {
     showError($('import-error'), '無法讀取檔案');
   }
+}
+
+/** 匯入的卡包會新增為新的卡包，不會覆蓋現有卡包 */
+function addImported(result) {
+  addPack(state.library, result.pack, { importedStyle: result.inputStyle });
+  return `「${packDisplayName(result.pack)}」：${result.pack.questions.length} 個題目、${result.pack.answers.length} 個答案，格式為${STYLE_NAMES[result.inputStyle]}`;
+}
+
+function finishImport(messages) {
+  resetFilters();
+  renderAll();
+  saveNow();
+  notice(messages);
 }
 
 function confirmImport() {
@@ -522,19 +731,38 @@ function confirmImport() {
     showError($('import-error'), err instanceof CardPackError ? err.message : `匯入失敗：${err.message}`);
     return;
   }
-  if (packHasContent() && !confirm('匯入會取代目前編輯中的卡包，確定要繼續嗎？')) return;
-
-  state.pack = result.pack;
-  state.importedStyle = result.inputStyle;
-  $('filter-questions').value = '';
-  $('filter-answers').value = '';
-  renderAll();
-  scheduleSave();
+  const summary = addImported(result);
   $('dlg-import').close();
-  notice([
-    `已匯入「${result.pack.label || '（未命名）'}」：${result.pack.questions.length} 個題目、${result.pack.answers.length} 個答案。偵測到的格式：${STYLE_NAMES[result.inputStyle]}。`,
-    ...result.notices,
-  ]);
+  finishImport([`已匯入${summary}。`, ...result.notices]);
+}
+
+/** 一次匯入多個檔案，每個檔案成為一個卡包 */
+async function importFiles(files) {
+  const list = [...files];
+  if (!list.length) return;
+  const ok = [];
+  const failed = [];
+  const extra = [];
+  for (const file of list) {
+    try {
+      const result = parsePack(await file.text());
+      ok.push(addImported(result));
+      extra.push(...result.notices.map((n) => `${file.name}：${n}`));
+    } catch (err) {
+      failed.push(`${file.name}：${err instanceof CardPackError ? err.message : err.message}`);
+    }
+  }
+  if ($('dlg-import').open) $('dlg-import').close();
+  if (ok.length) {
+    finishImport([
+      `已匯入 ${ok.length} 個卡包：`,
+      ...ok,
+      ...failed.map((f) => `匯入失敗 ${f}`),
+      ...extra,
+    ]);
+  } else {
+    notice(failed.map((f) => `匯入失敗 ${f}`));
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -598,39 +826,28 @@ function downloadExport() {
 }
 
 /* ------------------------------------------------------------------ */
-/* 新卡包                                                              */
-/* ------------------------------------------------------------------ */
-
-function newPack() {
-  if (packHasContent() && !confirm('建立新卡包會清除目前編輯中的內容，確定要繼續嗎？（建議先匯出備份）')) return;
-  state.pack = createPack();
-  state.importedStyle = null;
-  $('filter-questions').value = '';
-  $('filter-answers').value = '';
-  notice(null);
-  renderAll();
-  scheduleSave();
-  $('pack-label').focus();
-}
-
-/* ------------------------------------------------------------------ */
 /* 啟動                                                                */
 /* ------------------------------------------------------------------ */
 
 function init() {
-  const draft = loadDraft();
-  if (draft) {
-    state.pack = draft;
-    if (packHasContent(draft)) notice(['已還原上次在此瀏覽器中編輯的內容。']);
-  }
+  const messages = loadFromStorage();
+  if (messages.length) notice(messages);
 
   $('btn-new').addEventListener('click', newPack);
+  $('btn-duplicate').addEventListener('click', duplicateCurrentPack);
+  $('btn-delete').addEventListener('click', deleteCurrentPack);
+  $('pack-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('.pack-item');
+    if (btn) switchPack(btn.dataset.id);
+  });
   $('btn-import').addEventListener('click', openImport);
   $('btn-export').addEventListener('click', openExport);
 
   $('import-paste').addEventListener('click', pasteFromClipboard);
   $('import-file').addEventListener('change', (e) => {
-    importFile(e.target.files[0]);
+    const { files } = e.target;
+    if (files.length === 1) readFileToTextarea(files[0]);
+    else importFiles(files);
     e.target.value = '';
   });
   $('import-confirm').addEventListener('click', confirmImport);
@@ -638,7 +855,7 @@ function init() {
 
   for (const radio of document.querySelectorAll('input[name="export-style"]')) {
     radio.addEventListener('change', () => {
-      storage.set(STORAGE_STYLE, currentExportStyle());
+      storage.trySet(STORAGE_STYLE, currentExportStyle());
       updateExportText();
     });
   }
@@ -663,16 +880,38 @@ function init() {
   document.addEventListener('dragover', (e) => e.preventDefault());
   document.addEventListener('drop', (e) => {
     e.preventDefault();
-    const file = e.dataTransfer?.files?.[0];
-    if (!file) return;
-    if (!$('dlg-import').open) openImport();
-    importFile(file);
+    const files = e.dataTransfer?.files;
+    if (files?.length) importFiles(files);
+  });
+
+  // 其他分頁修改了卡包庫時重新載入，避免互相覆蓋
+  window.addEventListener('storage', (e) => {
+    if (e.key !== DEFAULT_LIBRARY_KEY || e.newValue === null) return;
+    clearTimeout(saveTimer);
+    try {
+      const result = loadLibrary(storage);
+      if (!result) return;
+      const activeId = state.entry.id;
+      state.library = result.library;
+      if (getEntry(state.library, activeId)) state.library.activeId = activeId;
+      ensureActiveEntry();
+      renderAll();
+      lastSavedAt = new Date();
+      setSaveStatus('saved');
+      toast('已同步其他分頁的修改');
+    } catch { /* 忽略無法解析的資料 */ }
+  });
+
+  // 關閉頁面前立即寫入尚未儲存的修改
+  window.addEventListener('pagehide', () => {
+    if ($('save-status').dataset.status === 'pending') saveNow();
   });
 
   bindListEditing();
   bindAddForms();
   selectTab('questions');
   renderAll();
+  saveNow();
 }
 
 init();

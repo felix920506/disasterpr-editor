@@ -147,7 +147,34 @@ input:focus-visible, textarea:focus-visible { outline-offset: -1px; }
 .brand h1 { font-size: 1.1rem; margin: 0; white-space: nowrap; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
-main { max-width: 960px; margin: 0 auto; padding: 16px; }
+.layout {
+  max-width: 1240px; margin: 0 auto; padding: 16px;
+  display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; align-items: start;
+}
+.editor { min-width: 0; }
+
+/* ---------- 卡包列表 ---------- */
+
+.sidebar { position: sticky; top: 72px; margin: 0; padding: 12px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 88px); }
+.sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sidebar-head h2 { font-size: 0.95rem; margin: 0; }
+.sidebar-head button { min-height: 32px; padding: 0 10px; }
+.pack-list { list-style: none; margin: 0; padding: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.pack-item {
+  width: 100%; min-height: 0; padding: 8px 10px;
+  flex-direction: column; align-items: flex-start; gap: 0;
+  border-color: transparent; background: transparent; text-align: left; white-space: normal;
+}
+.pack-item[aria-current="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.pack-name { font-weight: 600; overflow-wrap: anywhere; }
+.pack-sub { font-size: 0.8rem; color: var(--text-muted); display: flex; gap: 8px; flex-wrap: wrap; }
+.pack-err { color: var(--error); }
+.save-status { margin: 0; padding-top: 8px; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--text-muted); }
+.save-status[data-status="error"], .save-status[data-status="unavailable"] { color: var(--error); font-weight: 600; }
+
+.pack-actions { display: flex; gap: 8px; flex-wrap: wrap; align-self: flex-end; }
+button.danger { color: var(--error); }
+button.danger:hover { background: var(--error-soft); border-color: var(--error); }
 
 .card {
   background: var(--surface);
@@ -158,7 +185,7 @@ main { max-width: 960px; margin: 0 auto; padding: 16px; }
   margin-bottom: 16px;
 }
 
-.footer { max-width: 960px; margin: 0 auto; padding: 0 16px 32px; color: var(--text-muted); font-size: 0.85rem; }
+.footer { max-width: 1240px; margin: 0 auto; padding: 0 16px 32px; color: var(--text-muted); font-size: 0.85rem; }
 
 /* ---------- 卡包資訊 ---------- */
 
@@ -189,10 +216,11 @@ main { max-width: 960px; margin: 0 auto; padding: 16px; }
 
 /* ---------- 通知 ---------- */
 
+.notices { max-width: 1240px; margin: 0 auto; padding: 16px 16px 0; }
 .notices:empty { display: none; }
 .notice {
   display: flex; gap: 12px; align-items: flex-start; justify-content: space-between;
-  padding: 10px 14px; margin-bottom: 12px;
+  padding: 10px 14px; margin-bottom: 0;
   border-radius: var(--radius);
   background: var(--info-soft); color: var(--info);
   font-size: 0.9rem;
@@ -314,6 +342,12 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .noscript { padding: 16px; text-align: center; }
 
 /* ---------- 窄螢幕 ---------- */
+
+@media (max-width: 860px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { position: static; max-height: none; }
+  .pack-list { max-height: 220px; }
+}
 
 @media (max-width: 640px) {
   .brand h1 { font-size: 1rem; }

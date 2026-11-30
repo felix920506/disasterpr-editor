@@ -119,3 +119,31 @@ test('連結卡包庫並依對應產生欄位', () => {
   assert.deepEqual(r2.emptyEnabled, [2]);
   assert.deepEqual(r2.selected, [0]);
 });
+
+test('將多個卡包放入設定檔欄位', () => {
+  const slots = [
+    { entryId: 'x', enabled: true },
+    { entryId: null, enabled: true },
+    { entryId: 'gone', enabled: false },
+    { entryId: null, enabled: false },
+  ];
+  const r = st.assignPacksToSlots(slots, ['a', 'b', 'a']);
+  assert.deepEqual(r.slots, [
+    { entryId: 'a', enabled: true },
+    { entryId: 'b', enabled: true },
+    { entryId: null, enabled: false },
+    { entryId: null, enabled: false },
+  ]);
+  assert.deepEqual(r.placed, [{ entryId: 'a', index: 0 }, { entryId: 'b', index: 1 }]);
+  assert.equal(slots[0].entryId, 'x', '不修改傳入的欄位');
+
+  const f = st.assignPacksToSlots(slots, ['x', 'a', 'b', 'c'], { mode: 'fill', enable: false });
+  assert.deepEqual(f.slots.map((s) => s.entryId), ['x', 'a', 'gone', 'b']);
+  assert.equal(f.slots[1].enabled, false);
+  assert.deepEqual(f.skipped, ['x']);
+  assert.deepEqual(f.overflow, ['c']);
+
+  const o = st.assignPacksToSlots(slots.slice(0, 1), ['a', 'b']);
+  assert.deepEqual(o.overflow, ['b']);
+  assert.throws(() => st.assignPacksToSlots(slots, ['a'], { mode: 'nope' }), /放入方式/);
+});

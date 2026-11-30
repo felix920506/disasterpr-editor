@@ -402,6 +402,14 @@ select {
 .select-all span { color: var(--text-muted); }
 .merge-preview { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--surface-2); font-size: 0.9rem; }
 .merge-preview:empty { display: none; }
+.check-list .err { color: var(--error); }
+.slot-preview { list-style: none; margin: 8px 0 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; font-size: 0.9rem; }
+.slot-preview li { display: flex; gap: 10px; padding: 6px 12px; border-top: 1px solid var(--border); }
+.slot-preview li:first-child { border-top: 0; }
+.slot-preview .slot-no { flex: none; width: 4em; color: var(--text-muted); }
+.slot-preview .changed { font-weight: 600; }
+.slot-preview .empty { color: var(--text-muted); }
+.slot-preview .state { margin-left: auto; color: var(--text-muted); white-space: nowrap; }
 .pick-controls { display: flex; gap: 12px; flex-wrap: wrap; }
 .pick-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .pick-summary { font-size: 0.9rem; color: var(--text-muted); }

@@ -45,6 +45,8 @@ import {
   linkSettingsToLibrary,
   resolveSlots,
   isEmptyPage,
+  assignPacksToSlots,
+  AssignMode,
 } from './settings.js';
 
 const STORAGE_LEGACY_DRAFT = 'disasterpr-editor:draft';
@@ -1127,13 +1129,15 @@ function openSettings() {
 }
 
 /** 讀取設定檔文字，將其中的卡包加入卡包庫 */
-function loadSettingsText(text, fileName) {
+function loadSettingsText(text, fileName, { open = true, errorNode = null } = {}) {
   let doc;
   try {
     doc = parseSettings(text);
   } catch (err) {
+    const message = err instanceof CardPackError ? err.message : `無法開啟設定檔：${err.message}`;
+    if (errorNode) return showError(errorNode, message), false;
     if (!$('dlg-settings').open) openSettings();
-    showError($('settings-load-error'), err instanceof CardPackError ? err.message : `無法開啟設定檔：${err.message}`);
+    showError($('settings-load-error'), message);
     return false;
   }
   if (state.settings && !confirm('已經有開啟中的設定檔，要改為開啟新的設定檔嗎？\n（卡包列表中的卡包會保留）')) return false;
@@ -1159,7 +1163,7 @@ function loadSettingsText(text, fileName) {
     lines.push(`設定檔中有 ${doc.imageContentCount} 個圖片卡包，目前無法編輯，下載設定檔時會原樣保留。`);
   }
   notice(lines);
-  openSettings();
+  if (open) openSettings();
   return true;
 }
 
@@ -1326,6 +1330,240 @@ async function loadSettingsFile(file) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 匯出多個卡包                                                        */
+/* ------------------------------------------------------------------ */
+
+function packErrorCount(pack) {
+  return validatePack(pack).filter((x) => x.severity === Severity.ERROR).length;
+}
+
+function multiBoxes() {
+  return [...$('multi-list').querySelectorAll('input[type="checkbox"]')];
+}
+
+function multiEntries() {
+  return multiBoxes().filter((b) => b.checked).map((b) => getEntry(state.library, b.value)).filter(Boolean);
+}
+
+function multiMode() {
+  return document.querySelector('input[name="multi-mode"]:checked')?.value ?? 'merge';
+}
+
+function multiStyle() {
+  return document.querySelector('input[name="multi-style"]:checked')?.value ?? OutputStyle.ESCAPED;
+}
+
+/** 依匯出方式設定預設的輸出格式：合併沿用偏好，設定檔沿用原檔格式 */
+function setMultiDefaultStyle() {
+  let style = getPreferredStyle();
+  if (multiMode() === 'settings' && state.settings) {
+    style = state.settings.doc.inputStyle === InputStyle.ESCAPED ? OutputStyle.ESCAPED : OutputStyle.RAW;
+  }
+  for (const radio of document.querySelectorAll('input[name="multi-style"]')) radio.checked = radio.value === style;
+}
+
+function renderMultiList(checkedIds = null) {
+  $('multi-list').replaceChildren(...state.library.entries.map((entry) => {
+    const errors = packErrorCount(entry.pack);
+    const checked = checkedIds ? checkedIds.has(entry.id) : packHasContent(entry.pack);
+    return el('li', {},
+      el('label', {},
+        el('input', { type: 'checkbox', value: entry.id, checked }),
+        el('span', { textContent: packDisplayName(entry.pack) }),
+        el('span', { class: 'sub' },
+          `${entry.pack.questions.length} 題・${entry.pack.answers.length} 答`,
+          ...(errors ? [' ・', el('span', { class: 'err', textContent: `${errors} 個錯誤` })] : []),
+        ),
+      ),
+    );
+  }));
+}
+
+function openMultiExport() {
+  renderMultiList();
+  $('multi-label').value = '';
+  setMultiDefaultStyle();
+  updateMulti();
+  $('dlg-multi').showModal();
+}
+
+/** 合併匯出的結果 */
+function multiMergeResult(entries) {
+  const { pack, stats } = mergePacks(entries.map((e) => e.pack));
+  const placeholder = pack.label || '合併的卡包';
+  pack.label = $('multi-label').value.trim() || placeholder;
+  return { pack, stats, placeholder };
+}
+
+/** 放入設定檔的結果 */
+function multiAssignResult(entries) {
+  const mode = document.querySelector('input[name="multi-assign"]:checked')?.value ?? AssignMode.REPLACE;
+  return assignPacksToSlots(state.settings.slots, entries.map((e) => e.id), {
+    mode,
+    enable: $('multi-enable').checked,
+  });
+}
+
+function slotLabel(slot, index) {
+  if (!slot.entryId) return null;
+  const entry = getEntry(state.library, slot.entryId);
+  if (entry) return packDisplayName(entry.pack);
+  return `（已刪除，保留原本內容：${state.settings.doc.pages[index]?.label || '未命名'}）`;
+}
+
+function updateMulti() {
+  const boxes = multiBoxes();
+  const entries = multiEntries();
+  const all = $('multi-all');
+  all.checked = entries.length > 0 && entries.length === boxes.length;
+  all.indeterminate = entries.length > 0 && entries.length < boxes.length;
+  $('multi-count').textContent = `（已選 ${entries.length} / ${boxes.length}）`;
+
+  const mode = multiMode();
+  $('multi-merge').hidden = mode !== 'merge';
+  $('multi-settings').hidden = mode !== 'settings';
+  showError($('multi-error'), null);
+
+  let ready = entries.length > 0;
+  let warning = null;
+  const errorPacks = entries.filter((e) => packErrorCount(e.pack) > 0).length;
+  if (errorPacks) warning = `有 ${errorPacks} 個勾選的卡包含有錯誤，遊戲可能無法使用。`;
+
+  if (mode === 'merge') {
+    $('multi-style-group').hidden = false;
+    if (!entries.length) {
+      $('multi-merge-preview').textContent = '請至少勾選一個卡包。';
+      $('multi-text').value = '';
+      $('multi-label').placeholder = '';
+    } else {
+      const { pack, stats, placeholder } = multiMergeResult(entries);
+      $('multi-label').placeholder = placeholder;
+      const dup = stats.duplicateQuestions + stats.duplicateAnswers;
+      $('multi-merge-preview').textContent =
+        `${entries.length} 個卡包 → ${stats.questions} 個題目、${stats.answers} 個答案` +
+        (dup ? `（剔除 ${stats.duplicateQuestions} 個重複題目、${stats.duplicateAnswers} 個重複答案）` : '（沒有重複項目）');
+      $('multi-text').value = serializePack(pack, { style: multiStyle() });
+      if (packErrorCount(pack)) warning = '合併後的卡包含有錯誤，遊戲可能無法匯入。';
+    }
+  } else {
+    const loaded = Boolean(state.settings);
+    $('multi-settings-none').hidden = loaded;
+    $('multi-settings-loaded').hidden = !loaded;
+    $('multi-style-group').hidden = !loaded;
+    if (!loaded) {
+      ready = false;
+    } else {
+      const { doc, fileName, slots } = state.settings;
+      const r = multiAssignResult(entries);
+      $('multi-settings-info').textContent =
+        `設定檔「${fileName}」共有 ${doc.pages.length} 個文字卡包欄位。下載或複製時，欄位對應會一併更新到「遊戲設定檔」。` +
+        (r.skipped.length ? `已有 ${r.skipped.length} 個勾選的卡包在欄位中，不會重複放入。` : '');
+      $('multi-slot-preview').replaceChildren(...r.slots.map((slot, i) => {
+        const before = slots[i] ?? { entryId: null, enabled: false };
+        const changed = before.entryId !== slot.entryId || before.enabled !== slot.enabled;
+        const name = slotLabel(slot, i);
+        return el('li', {},
+          el('span', { class: 'slot-no', textContent: `欄位 ${i + 1}` }),
+          el('span', { class: name ? (changed ? 'changed' : '') : 'empty', textContent: name ?? '（空欄位）' }),
+          el('span', { class: 'state', textContent: (slot.enabled && name ? '啟用' : '未啟用') + (changed ? '・變更' : '') }),
+        );
+      }));
+      if (r.overflow.length) {
+        ready = false;
+        const free = mode === AssignMode.REPLACE ? doc.pages.length : r.placed.length;
+        showError($('multi-error'),
+          `欄位不足：還有 ${r.overflow.length} 個卡包放不下（可用欄位 ${free} 個）。請減少勾選的卡包` +
+          (mode === AssignMode.FILL ? '、改用「依序放入欄位 1 起」' : '') + '，或改用「合併成一個卡包」。');
+        warning = null;
+      }
+    }
+  }
+  if (warning) showError($('multi-error'), warning);
+  $('multi-copy').disabled = !ready;
+  $('multi-download').disabled = !ready;
+}
+
+/** 產生匯出內容；放入設定檔時會套用新的欄位對應 */
+function multiOutput() {
+  const entries = multiEntries();
+  if (!entries.length) return null;
+  if (multiMode() === 'merge') {
+    const { pack } = multiMergeResult(entries);
+    return { text: serializePack(pack, { style: multiStyle() }), fileName: `${safeFilename(pack.label)}.json`, kind: 'pack' };
+  }
+  if (!state.settings) return null;
+  const r = multiAssignResult(entries);
+  if (r.overflow.length) return null;
+  if (entries.some((e) => packErrorCount(e.pack) > 0) &&
+      !confirm('有卡包含有錯誤，遊戲可能無法正確讀取設定檔。仍要繼續嗎？')) return null;
+  const { pages, selected } = resolveSlots(state.library, state.settings.doc, r.slots);
+  const text = buildSettings(state.settings.doc, { pages, selected, style: multiStyle() });
+  state.settings.slots = r.slots;
+  saveSettingsState();
+  renderPackList();
+  updateMulti();
+  return { text, fileName: state.settings.fileName || 'settings.json', kind: 'settings' };
+}
+
+function downloadText(text, fileName) {
+  const blob = new Blob([text], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = el('a', { href: url, download: fileName });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function multiRun(action) {
+  let out;
+  try {
+    out = multiOutput();
+  } catch (err) {
+    showError($('multi-error'), `無法匯出：${err.message}`);
+    return null;
+  }
+  if (out && multiMode() === 'merge') storage.trySet(STORAGE_STYLE, multiStyle());
+  return out && action(out);
+}
+
+function downloadMulti() {
+  multiRun((out) => {
+    downloadText(out.text, out.fileName);
+    toast(out.kind === 'settings'
+      ? '已下載設定檔，請關閉遊戲後替換原本的設定檔'
+      : `已下載「${out.fileName}」`);
+  });
+}
+
+function copyMulti() {
+  multiRun(async (out) => {
+    try {
+      await navigator.clipboard.writeText(out.text);
+      toast(out.kind === 'settings' ? '已複製設定檔內容' : '已複製到剪貼簿，可以到遊戲中匯入了');
+    } catch {
+      toast('無法複製到剪貼簿，請改用「下載檔案」');
+    }
+  });
+}
+
+async function loadMultiSettingsFile(file) {
+  if (!file) return;
+  try {
+    const ok = loadSettingsText(await file.text(), file.name, { open: false, errorNode: $('multi-error') });
+    if (ok) {
+      setMultiDefaultStyle();
+      // 設定檔中的卡包剛加入列表，重新繪製勾選清單並保留原本的勾選
+      const checked = new Set(multiEntries().map((e) => e.id));
+      renderMultiList(checked);
+      updateMulti();
+    }
+  } catch (err) {
+    showError($('multi-error'), `無法讀取檔案：${err.message}`);
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* 啟動                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -1380,6 +1618,29 @@ function init() {
   });
   $('btn-import').addEventListener('click', openImport);
   $('btn-export').addEventListener('click', openExport);
+  $('btn-export-multi').addEventListener('click', openMultiExport);
+  $('multi-list').addEventListener('change', updateMulti);
+  $('multi-all').addEventListener('change', (e) => {
+    for (const box of multiBoxes()) box.checked = e.target.checked;
+    updateMulti();
+  });
+  for (const name of ['multi-mode', 'multi-assign']) {
+    for (const radio of document.querySelectorAll(`input[name="${name}"]`)) {
+      radio.addEventListener('change', () => {
+        if (name === 'multi-mode') setMultiDefaultStyle();
+        updateMulti();
+      });
+    }
+  }
+  for (const radio of document.querySelectorAll('input[name="multi-style"]')) radio.addEventListener('change', updateMulti);
+  $('multi-enable').addEventListener('change', updateMulti);
+  $('multi-label').addEventListener('input', updateMulti);
+  $('multi-settings-file').addEventListener('change', (e) => {
+    loadMultiSettingsFile(e.target.files[0]);
+    e.target.value = '';
+  });
+  $('multi-copy').addEventListener('click', copyMulti);
+  $('multi-download').addEventListener('click', downloadMulti);
 
   $('import-paste').addEventListener('click', pasteFromClipboard);
   $('import-file').addEventListener('change', (e) => {

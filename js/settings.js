@@ -363,3 +363,64 @@ export function resolveSlots(library, doc, slots) {
   });
   return { pages, selected, missing, emptyEnabled };
 }
+
+/** 將多個卡包放入設定檔欄位的方式 */
+export const AssignMode = Object.freeze({
+  /** 依序放入欄位 1 起，其餘欄位清空 */
+  REPLACE: 'replace',
+  /** 只放入空欄位，保留現有欄位；已在欄位中的卡包會略過 */
+  FILL: 'fill',
+});
+
+/**
+ * 將多個卡包依序放入設定檔欄位（不修改傳入的 slots）。
+ * @param {{entryId: string|null, enabled: boolean}[]} slots 目前的欄位對應
+ * @param {string[]} entryIds 要放入的卡包項目 ID（依此順序）
+ * @param {{mode?: 'replace'|'fill', enable?: boolean}} [options] enable：是否啟用放入的欄位
+ * @returns {{
+ *   slots: {entryId: string|null, enabled: boolean}[],
+ *   placed: {entryId: string, index: number}[],
+ *   skipped: string[],
+ *   overflow: string[],
+ * }} skipped：FILL 模式下已在欄位中而略過的卡包；overflow：欄位不足而放不下的卡包
+ */
+export function assignPacksToSlots(slots, entryIds, { mode = AssignMode.REPLACE, enable = true } = {}) {
+  const ids = [...new Set(entryIds)];
+  const placed = [];
+  const skipped = [];
+  const overflow = [];
+  let result;
+
+  if (mode === AssignMode.REPLACE) {
+    result = slots.map(() => ({ entryId: null, enabled: false }));
+    ids.forEach((entryId, i) => {
+      if (i >= result.length) {
+        overflow.push(entryId);
+        return;
+      }
+      result[i] = { entryId, enabled: enable };
+      placed.push({ entryId, index: i });
+    });
+  } else if (mode === AssignMode.FILL) {
+    result = slots.map((s) => ({ entryId: s.entryId ?? null, enabled: Boolean(s.enabled) }));
+    const present = new Set(result.map((s) => s.entryId).filter(Boolean));
+    let next = 0;
+    for (const entryId of ids) {
+      if (present.has(entryId)) {
+        skipped.push(entryId);
+        continue;
+      }
+      while (next < result.length && result[next].entryId !== null) next += 1;
+      if (next >= result.length) {
+        overflow.push(entryId);
+        continue;
+      }
+      result[next] = { entryId, enabled: enable };
+      placed.push({ entryId, index: next });
+      next += 1;
+    }
+  } else {
+    throw new CardPackError(`未知的放入方式：${mode}`);
+  }
+  return { slots: result, placed, skipped, overflow };
+}

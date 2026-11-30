@@ -14,6 +14,7 @@
 | 儲存在瀏覽器 Local Storage | ✅ 支援（自動儲存） |
 | 合併多個卡包（剔除重複項目）、複製卡包 | ✅ 支援 |
 | 從其他卡包勾選匯入部分或全部題目／答案 | ✅ 支援 |
+| 一次匯出多個卡包（合併成一個卡包，或放入遊戲設定檔） | ✅ 支援 |
 | 新版輸出（非 ASCII 字元轉為 `\uXXXX`） | ✅ 支援（預設） |
 | 舊版輸出（直接輸出 Unicode 字元） | ✅ 支援 |
 | 圖片卡包 | ⏳ 尚未支援（匯入時會原樣保留圖片內容，但無法編輯） |
@@ -42,6 +43,9 @@
    - **複製卡包**：以目前卡包的內容建立一個新卡包。
    - **從其他卡包匯入**：選擇來源卡包，勾選要加入目前卡包的題目或答案（可全選、搜尋）；目前卡包已有的項目會標示「已存在」並略過。
 4. 按「匯出此卡包」，選擇格式後複製到剪貼簿，再到遊戲中匯入。
+5. 按「匯出多個卡包」，勾選要匯出的卡包（依列表順序），再選擇匯出方式：
+   - **合併成一個卡包**：剔除重複的題目與答案後輸出單一卡包，可複製到剪貼簿或下載。不會在「我的卡包」新增卡包。
+   - **放入遊戲設定檔**：需要先開啟 `settings.json`（可直接在對話框中開啟）。可選擇「依序放入欄位 1 起，其餘欄位清空」或「只放入空欄位，保留現有欄位」，並決定是否啟用放入的欄位。對話框會預覽每個欄位的結果；欄位不夠時會提示，不會輸出。下載或複製時，新的欄位對應會一併套用到「遊戲設定檔」。
 
 ### 遊戲設定檔
 
@@ -137,7 +141,7 @@ pages[2] = packToPage(myPack);                      // 將卡包放入第 3 個�
 const text = buildSettings(doc, { pages, selected: [0, 2] }); // 其他設定逐字元保留
 ```
 
-主要 API：`parseSettings`、`buildSettings`、`pageToPack`、`packToPage`、`isEmptyPage`、`emptyPage`、`linkSettingsToLibrary`（將設定檔卡包加入卡包庫）、`resolveSlots`（依欄位對應產生輸出內容）、`scanTopLevelMembers`、`unescapeNonAscii`。
+主要 API：`parseSettings`、`buildSettings`、`pageToPack`、`packToPage`、`isEmptyPage`、`emptyPage`、`linkSettingsToLibrary`（將設定檔卡包加入卡包庫）、`resolveSlots`（依欄位對應產生輸出內容）、`assignPacksToSlots`（將多個卡包依序放入欄位，`AssignMode.REPLACE`／`AssignMode.FILL`）、`scanTopLevelMembers`、`unescapeNonAscii`。
 
 未知欄位（包含圖片卡包內容）會原樣保留，匯出時接在已知欄位之後，因此「匯入 → 不修改 → 匯出」會得到與原文完全相同的內容。
 

@@ -22,6 +22,7 @@
     <nav class="actions">
       <button type="button" id="btn-settings">遊戲設定檔</button>
       <button type="button" id="btn-import">匯入卡包</button>
+      <button type="button" id="btn-export-multi">匯出多個卡包</button>
       <button type="button" id="btn-export" class="primary">匯出此卡包</button>
     </nav>
   </header>
@@ -172,6 +173,63 @@
   </dialog>
 
   <!-- 合併卡包 -->
+  <dialog id="dlg-multi" class="wide" aria-labelledby="dlg-multi-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-multi-title">匯出多個卡包</h2>
+      <fieldset class="check-group">
+        <legend>要匯出的卡包（依列表順序）</legend>
+        <label class="inline-check select-all"><input type="checkbox" id="multi-all"> 全選 <span id="multi-count"></span></label>
+        <ul class="check-list" id="multi-list"></ul>
+      </fieldset>
+      <fieldset class="style-choice">
+        <legend>匯出方式</legend>
+        <label><input type="radio" name="multi-mode" value="merge" checked> 合併成一個卡包</label>
+        <label><input type="radio" name="multi-mode" value="settings"> 放入遊戲設定檔</label>
+      </fieldset>
+
+      <div id="multi-merge" class="dialog-section">
+        <p class="hint">將勾選的卡包合併成一個卡包匯出，重複的題目與答案（忽略前後空白）只保留一個。不會在「我的卡包」新增卡包。</p>
+        <div class="field">
+          <label for="multi-label">卡包名稱</label>
+          <input id="multi-label" type="text" autocomplete="off">
+        </div>
+        <p class="merge-preview" id="multi-merge-preview" aria-live="polite"></p>
+        <textarea id="multi-text" rows="5" readonly spellcheck="false"></textarea>
+      </div>
+
+      <div id="multi-settings" class="dialog-section" hidden>
+        <div id="multi-settings-none">
+          <p class="hint">要放入遊戲設定檔，請先開啟你的 <code>settings.json</code>。卡包以外的遊戲設定會原樣保留。</p>
+          <div class="dialog-actions">
+            <label class="button">開啟設定檔<input type="file" id="multi-settings-file" accept=".json,application/json,text/plain" hidden></label>
+          </div>
+        </div>
+        <div id="multi-settings-loaded" hidden>
+          <p class="hint" id="multi-settings-info"></p>
+          <fieldset class="style-choice">
+            <legend>放入方式</legend>
+            <label><input type="radio" name="multi-assign" value="replace" checked> 依序放入欄位 1 起，其餘欄位清空</label>
+            <label><input type="radio" name="multi-assign" value="fill"> 只放入空欄位，保留現有欄位</label>
+          </fieldset>
+          <label class="inline-check"><input type="checkbox" id="multi-enable" checked> 啟用放入的欄位</label>
+          <ol class="slot-preview" id="multi-slot-preview"></ol>
+        </div>
+      </div>
+
+      <fieldset class="style-choice" id="multi-style-group">
+        <legend>輸出格式</legend>
+        <label><input type="radio" name="multi-style" value="escaped"> 新版（<code>\uXXXX</code>）</label>
+        <label><input type="radio" name="multi-style" value="raw"> 舊版（原始字元）</label>
+      </fieldset>
+      <p class="field-error" id="multi-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="close">關閉</button>
+        <button type="button" id="multi-copy">複製到剪貼簿</button>
+        <button type="button" id="multi-download" class="primary">下載檔案</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="dlg-merge" aria-labelledby="dlg-merge-title">
     <form method="dialog" class="dialog-body">
       <h2 id="dlg-merge-title">合併卡包</h2>

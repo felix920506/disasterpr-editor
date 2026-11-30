@@ -268,6 +268,7 @@ p.hint[role="alert"] { color: var(--error); }
   background: var(--accent);
   border-radius: 1px;
 }
+.blank.off { background: none; border-bottom: 2px dashed var(--border); height: 0; }
 
 .list-toolbar { display: flex; gap: 8px; margin: 16px 0 10px; }
 .list-toolbar input { flex: 1; }

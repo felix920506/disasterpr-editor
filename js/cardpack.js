@@ -523,12 +523,23 @@ export function hasErrors(pack) {
 export const DEFAULT_BLANK = '＿＿＿';
 
 /**
- * 將題目轉換為可閱讀的文字，例如「今天的＿＿＿要感謝＿＿＿。」
+ * 題目在遊戲中的填答處數量：第三段文字留空時只有 1 個，否則 2 個。
+ * @param {object} question
+ * @returns {1|2}
+ */
+export function questionBlankCount(question) {
+  return (question?.segmentC ?? '') === '' ? 1 : 2;
+}
+
+/**
+ * 將題目轉換為遊戲中顯示的文字，例如「今天的＿＿＿要感謝＿＿＿。」。
+ * 第三段文字留空時只有 1 個填答處，例如「＿＿＿是誰的錯？」。
  * @param {object} question
  * @param {string} [blank]
  */
 export function questionToText(question, blank = DEFAULT_BLANK) {
-  return `${question.segmentA}${blank}${question.segmentB}${blank}${question.segmentC ?? ''}`;
+  const head = `${question.segmentA}${blank}${question.segmentB}`;
+  return questionBlankCount(question) === 1 ? head : `${head}${blank}${question.segmentC}`;
 }
 
 /**
@@ -536,6 +547,8 @@ export function questionToText(question, blank = DEFAULT_BLANK) {
  * 例：「今天的___要感謝___。」→ {segmentA:'今天的', segmentB:'要感謝', segmentC:'。'}
  *    「___是誰的錯？」  → {segmentA:'', segmentB:'是誰的錯？', segmentC:''}
  * 必須有 1 或 2 個填答處（只有 1 個時，第三段文字留空）。
+ * 遊戲在第三段文字留空時只會顯示 1 個填答處，因此 2 個填答處時第二個之後必須有文字，
+ * 例如「關於___和___」無法表示，會丟出錯誤。
  * @param {string} line
  * @throws {CardPackError}
  */
@@ -543,6 +556,9 @@ export function parseQuestionText(line) {
   const parts = String(line).split(/[_＿]{3,}/);
   if (parts.length < 2 || parts.length > 3) {
     throw new CardPackError('題目必須包含 1 或 2 個填答處（以 ___ 表示）');
+  }
+  if (parts.length === 3 && parts[2].trim() === '') {
+    throw new CardPackError('第二個填答處後面必須有文字（第三段文字留空時，遊戲只會顯示 1 個填答處）');
   }
   return createQuestion(parts);
 }

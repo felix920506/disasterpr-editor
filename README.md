@@ -25,7 +25,8 @@
 
 - **答案**：一個字串，不能是空的，也不能只有空格。
 - **題目**：`第一段文字 ＿＿ 第二段文字 ＿＿ 第三段文字`，對應 JSON 中的 `segmentA`、`segmentB`、`segmentC`。
-  - 第三段文字可以留空。
+  - 第三段文字可以留空；留空時遊戲只會顯示 1 個填答處（`第一段文字 ＿＿ 第二段文字`）。
+  - 因此無法表示「第二個填答處後面沒有文字」的題目，例如 `關於＿＿和＿＿`。
   - 每段文字都不能「只有空格」；整個題目不能完全沒有文字。
 - **卡包名稱**（`label`）不能是空的。
 - 重複的答案或題目會顯示為「提醒」，不會阻擋匯出。
@@ -103,7 +104,8 @@ const legacy = serializePack(pack, { style: 'raw' }); // 舊版樣式
 | `detectInputStyle(text)` | 判斷輸入文字是新版、舊版或純 ASCII |
 | `createPack(init)` / `createQuestion(a, b, c)` | 建立新卡包／題目 |
 | `validatePack(pack)` / `validateAnswer(s)` / `validateQuestion(q)` | 驗證 |
-| `questionToText(q, blank)` / `parseQuestionText(line)` | 題目與 `今天的___要感謝___。` 文字互轉 |
+| `questionToText(q, blank)` / `parseQuestionText(line)` | 題目與 `今天的___要感謝___。` 文字互轉（第三段文字留空時只有 1 個填答處） |
+| `questionBlankCount(q)` | 題目在遊戲中的填答處數量（1 或 2） |
 | `parseAnswerLines(text)` / `parseQuestionLines(text)` | 解析多行文字（批次新增用） |
 | `mergePacks(packs, { label })` | 合併多個卡包為新卡包並剔除重複項目，回傳 `{ pack, stats }` |
 | `addItemsToPack(target, { answers, questions })` | 將項目加入卡包，預設略過已存在的項目 |

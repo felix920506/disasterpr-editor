@@ -258,11 +258,21 @@ function deleteButton(label) {
   return el('button', { type: 'button', class: 'delete', title: label, 'aria-label': label, textContent: '✕' });
 }
 
+/** 第三段文字留空時，遊戲只顯示 1 個填答處：淡化第二個填答處標記 */
+function syncSecondBlank(container) {
+  const c = container.querySelector('input[data-field="segmentC"], input[name="segmentC"]');
+  const blank = container.querySelector('.blank-second');
+  if (!c || !blank) return;
+  const off = c.value === '';
+  blank.classList.toggle('off', off);
+  blank.title = off ? '第三段文字留空時，遊戲只會顯示 1 個填答處' : '';
+}
+
 function questionRow(q, i) {
   const inputs = el('div', { class: 'q-inputs' });
   const labels = ['第一段文字', '第二段文字', '第三段文字（可留空）'];
   ['segmentA', 'segmentB', 'segmentC'].forEach((field, n) => {
-    if (n > 0) inputs.append(el('span', { class: 'blank', 'aria-hidden': 'true' }));
+    if (n > 0) inputs.append(el('span', { class: n === 2 ? 'blank blank-second' : 'blank', 'aria-hidden': 'true' }));
     inputs.append(el('input', {
       type: 'text',
       value: q[field] ?? '',
@@ -270,6 +280,7 @@ function questionRow(q, i) {
       dataset: { field },
     }));
   });
+  syncSecondBlank(inputs);
   return el('li', { class: 'item', dataset: { index: i } },
     el('span', { class: 'idx', textContent: i + 1 }),
     inputs,
@@ -560,6 +571,7 @@ function bindListEditing() {
     if (!input) return;
     const i = Number(input.closest('.item').dataset.index);
     state.pack.questions[i][input.dataset.field] = input.value;
+    syncSecondBlank(input.closest('.q-inputs'));
     refresh();
   });
   $('answer-list').addEventListener('input', (e) => {
@@ -603,7 +615,9 @@ function bindListEditing() {
 
 function bindAddForms() {
   const qForm = $('add-question-form');
+  syncSecondBlank(qForm);
   qForm.addEventListener('input', () => {
+    syncSecondBlank(qForm);
     showError($('add-question-error'), null);
     for (const input of qForm.querySelectorAll('input')) input.classList.remove('invalid');
   });
@@ -624,6 +638,7 @@ function bindAddForms() {
     renderQuestions();
     refresh();
     qForm.reset();
+    syncSecondBlank(qForm);
     f.segmentA.focus();
     toast(`已新增第 ${state.pack.questions.length} 題`);
   });
@@ -663,7 +678,7 @@ function openBulk(kind) {
   $('dlg-bulk-title').textContent = kind === 'answers' ? '批次新增答案' : '批次新增題目';
   $('bulk-hint').textContent = kind === 'answers'
     ? '每行一個答案，空白行會被略過，前後空白會自動移除。'
-    : '每行一個題目，以 ___（3 個以上底線，半形或全形皆可）表示填答處，需有 1 或 2 個。例如：今天的___要感謝___。';
+    : '每行一個題目，以 ___（3 個以上底線，半形或全形皆可）表示填答處，需有 1 或 2 個；有 2 個時，第二個填答處後面必須有文字。例如：今天的___要感謝___。';
   $('bulk-text').placeholder = kind === 'answers' ? '答案一\n答案二\n答案三' : '今天的___要感謝___。\n___是誰的錯？\n關於___';
   $('bulk-text').value = '';
   showError($('bulk-error'), null);

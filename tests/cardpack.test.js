@@ -73,6 +73,10 @@ test('文字題目解析', () => {
   assert.deepEqual(cp.parseQuestionText('＿＿＿是誰的錯？'), { segmentA: '', segmentB: '是誰的錯？', segmentC: '' });
   assert.throws(() => cp.parseQuestionText('沒有空格'));
   assert.throws(() => cp.parseQuestionText('a___b___c___d'));
+  assert.throws(() => cp.parseQuestionText('關於___和___'), /第二個填答處後面必須有文字/);
+  assert.equal(cp.questionBlankCount({ segmentA: '', segmentB: 'x', segmentC: '' }), 1);
+  assert.equal(cp.questionBlankCount({ segmentA: '', segmentB: 'x', segmentC: '。' }), 2);
+  assert.equal(cp.questionToText(cp.parseQuestionText('___是誰的錯？'), '_'), '_是誰的錯？');
   const r = cp.parseQuestionLines('a___b\n\n壞掉\n___x___y');
   assert.equal(r.questions.length, 2);
   assert.equal(r.errors[0].line, 3);

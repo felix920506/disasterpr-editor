@@ -61,6 +61,39 @@
 
 長期執行可以用 systemd、pm2 或 Docker 等方式管理，停止時請送出 `SIGINT`／`SIGTERM`，機器人會先完成 Git 提交再結束。
 
+### 使用 Docker
+
+每次 `main` 分支更新或推送 `v*` 標籤時，GitHub Actions 會建置映像檔（`linux/amd64`、`linux/arm64`）並發布到 GHCR：
+
+```sh
+docker run -d --name disasterpr-bot --restart unless-stopped \
+  --env-file .env \
+  -v disasterpr-bot-data:/app/bot/data \
+  ghcr.io/felix920506/disasterpr-discord-bot:latest
+```
+
+或使用 Docker Compose：
+
+```yaml
+services:
+  bot:
+    image: ghcr.io/felix920506/disasterpr-discord-bot:latest
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - data:/app/bot/data
+volumes:
+  data:
+```
+
+- 設定用環境變數或 `--env-file` 傳入（內容同 `.env.example`）。
+- `/app/bot/data`（資料庫與 JSON 備份）一定要掛載 volume，否則重建容器時資料會遺失。若改用主機目錄掛載，該目錄必須讓容器內的 `node` 使用者（UID 1000）可以寫入。
+- 還原備份：先停止機器人（`docker stop disasterpr-bot`），再用相同的 volume 執行
+  `docker run --rm --env-file .env -v disasterpr-bot-data:/app/bot/data ghcr.io/felix920506/disasterpr-discord-bot:latest npm run restore -- --force`。
+- Git 同步建議使用 HTTPS token 網址；使用 SSH 時需要把金鑰與 `known_hosts` 掛載到 `/home/node/.ssh`。
+- 可用標籤：`latest`（main 分支）、`sha-<提交>`，以及推送 `v1.2.3` 標籤時的 `1.2.3`、`1.2`。
+- 自行建置：在專案根目錄執行 `docker build -f bot/Dockerfile -t disasterpr-discord-bot .`。
+
 ## 資料與備份
 
 ```

@@ -27,7 +27,10 @@
   <aside class="card sidebar" aria-labelledby="pack-list-title">
     <div class="sidebar-head">
       <h2 id="pack-list-title">我的卡包 <span class="badge" id="pack-count">0</span></h2>
-      <button type="button" id="btn-new">＋ 新增</button>
+      <div class="sidebar-actions">
+        <button type="button" id="btn-merge" title="選擇多個卡包合併為一個新卡包">合併</button>
+        <button type="button" id="btn-new">＋ 新增</button>
+      </div>
     </div>
     <ul class="pack-list" id="pack-list"></ul>
     <p class="save-status" id="save-status" role="status"></p>
@@ -49,7 +52,8 @@
         <div><dt>答案</dt><dd id="stat-answers">0</dd></div>
       </dl>
       <div class="pack-actions">
-        <button type="button" id="btn-duplicate">複製卡包</button>
+        <button type="button" id="btn-pick">從其他卡包匯入</button>
+        <button type="button" id="btn-duplicate" title="以目前卡包的內容建立一個新卡包">複製卡包</button>
         <button type="button" id="btn-delete" class="danger">刪除卡包</button>
       </div>
     </section>
@@ -158,6 +162,66 @@
         <span class="spacer"></span>
         <button value="cancel" formnovalidate>取消</button>
         <button type="button" id="bulk-confirm" class="primary">新增</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 合併卡包 -->
+  <dialog id="dlg-merge" aria-labelledby="dlg-merge-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-merge-title">合併卡包</h2>
+      <p class="hint">勾選要合併的卡包，會建立一個新卡包並剔除重複的題目與答案（忽略前後空白）。原本的卡包預設會保留。</p>
+      <fieldset class="check-group">
+        <legend>要合併的卡包（至少兩個）</legend>
+        <ul class="check-list" id="merge-list"></ul>
+      </fieldset>
+      <div class="field">
+        <label for="merge-label">新卡包名稱</label>
+        <input id="merge-label" type="text" autocomplete="off">
+      </div>
+      <label class="inline-check"><input type="checkbox" id="merge-remove"> 合併後刪除原本的卡包</label>
+      <p class="merge-preview" id="merge-preview" aria-live="polite"></p>
+      <p class="field-error" id="merge-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate>取消</button>
+        <button type="button" id="merge-confirm" class="primary">合併</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 從其他卡包匯入 -->
+  <dialog id="dlg-pick" class="wide" aria-labelledby="dlg-pick-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-pick-title">從其他卡包匯入</h2>
+      <p class="hint">勾選要加入「<span id="pick-target"></span>」的題目與答案。目前卡包已經有的項目會標示「已存在」，不會重複加入。</p>
+      <div class="pick-controls">
+        <div class="field grow">
+          <label for="pick-source">來源卡包</label>
+          <select id="pick-source"></select>
+        </div>
+        <div class="field grow">
+          <label for="pick-filter">搜尋</label>
+          <input id="pick-filter" type="search" placeholder="篩選題目與答案…">
+        </div>
+      </div>
+      <div class="pick-columns">
+        <fieldset class="check-group">
+          <legend>題目</legend>
+          <label class="inline-check select-all"><input type="checkbox" id="pick-q-all"> 全選 <span id="pick-q-count"></span></label>
+          <ul class="check-list" id="pick-q-list"></ul>
+        </fieldset>
+        <fieldset class="check-group">
+          <legend>答案</legend>
+          <label class="inline-check select-all"><input type="checkbox" id="pick-a-all"> 全選 <span id="pick-a-count"></span></label>
+          <ul class="check-list" id="pick-a-list"></ul>
+        </fieldset>
+      </div>
+      <div class="dialog-actions">
+        <span class="pick-summary" id="pick-summary"></span>
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate>取消</button>
+        <button type="button" id="pick-confirm" class="primary">匯入勾選項目</button>
       </div>
     </form>
   </dialog>

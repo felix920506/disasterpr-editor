@@ -94,3 +94,26 @@ test('儲存空間不足時丟出 CardPackError', () => {
   };
   assert.throws(() => lib.saveLibrary(s, lib.createLibrary()), /空間不足/);
 });
+
+test('合併卡包項目', () => {
+  const l = lib.createLibrary();
+  const a = lib.addPack(l, createPack({ label: 'A' }), { importedStyle: 'raw' });
+  const x = lib.addPack(l, createPack({ label: 'X' }));
+  const b = lib.addPack(l, createPack({ label: 'B' }), { importedStyle: 'raw' });
+  a.pack.answers.push('1', '2');
+  b.pack.answers.push('2', '3');
+
+  const r = lib.mergeEntries(l, [a.id, b.id], { label: 'AB' });
+  assert.deepEqual(l.entries.map((e) => e.pack.label), ['A', 'AB', 'X', 'B']);
+  assert.equal(l.activeId, r.entry.id);
+  assert.equal(r.entry.importedStyle, 'raw');
+  assert.deepEqual(r.entry.pack.answers, ['1', '2', '3']);
+  assert.equal(r.stats.duplicateAnswers, 1);
+
+  const r2 = lib.mergeEntries(l, [a.id, x.id], { removeSources: true });
+  assert.deepEqual(l.entries.map((e) => e.pack.label), ['A＋X', 'AB', 'B']);
+  assert.equal(r2.removed.length, 2);
+  assert.equal(r2.entry.importedStyle, null);
+  assert.equal(l.activeId, r2.entry.id);
+  assert.throws(() => lib.mergeEntries(l, [b.id]), /兩個/);
+});

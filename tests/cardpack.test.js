@@ -82,3 +82,42 @@ test('跳脫輸出：emoji 以代理對表示', () => {
   assert.equal(cp.escapeNonAscii('"😀"'), '"\\ud83d\\ude00"');
   assert.equal(JSON.parse(cp.escapeNonAscii(JSON.stringify('😀a'))), '😀a');
 });
+
+test('合併卡包並剔除重複項目', () => {
+  const a = cp.createPack({ label: '甲' });
+  a.answers.push('一', '二', '一');
+  a.questions.push(cp.createQuestion('a', 'b'), cp.createQuestion('x', 'y', 'z'));
+  a.imageAnswers.push({ id: 1 });
+  const b = cp.createPack({ label: '乙' });
+  b.answers.push(' 二 ', '三');
+  b.questions.push(cp.createQuestion('a ', 'b'), cp.createQuestion('c', 'd'));
+  b.imageAnswers.push({ id: 1 }, { id: 2 });
+  const before = JSON.stringify([a, b]);
+
+  const { pack, stats } = cp.mergePacks([a, b]);
+  assert.equal(pack.label, '甲＋乙');
+  assert.deepEqual(pack.answers, ['一', '二', '三']);
+  assert.deepEqual(pack.questions.map((q) => q.segmentA), ['a', 'x', 'c']);
+  assert.deepEqual(pack.imageAnswers, [{ id: 1 }, { id: 2 }]);
+  assert.deepEqual(stats, { answers: 3, questions: 3, duplicateAnswers: 2, duplicateQuestions: 1, duplicateImages: 1 });
+  assert.equal(JSON.stringify([a, b]), before, '來源卡包不應被修改');
+  pack.questions[0].segmentA = 'changed';
+  assert.equal(a.questions[0].segmentA, 'a', '題目應為複本');
+  assert.equal(cp.mergePacks([a, b], { label: '自訂' }).pack.label, '自訂');
+  assert.throws(() => cp.mergePacks([]), cp.CardPackError);
+});
+
+test('將項目加入卡包時略過已存在的項目', () => {
+  const t = cp.createPack();
+  t.answers.push('一');
+  t.questions.push(cp.createQuestion('a', 'b'));
+  const r = cp.addItemsToPack(t, {
+    answers: ['一 ', '二', '二'],
+    questions: [cp.createQuestion('a', 'b', ''), cp.createQuestion('c', 'd')],
+  });
+  assert.deepEqual(r, { answers: 1, questions: 1, skippedAnswers: 2, skippedQuestions: 1 });
+  assert.deepEqual(t.answers, ['一', '二']);
+  const r2 = cp.addItemsToPack(t, { answers: ['一'] }, { skipDuplicates: false });
+  assert.equal(r2.answers, 1);
+  assert.equal(t.answers.length, 3);
+});

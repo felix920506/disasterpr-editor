@@ -14,7 +14,7 @@
  *   ]
  * }
  */
-import { fromJSON, toJSON, clonePack, nowTimestamp, CardPackError } from './cardpack.js';
+import { fromJSON, toJSON, clonePack, nowTimestamp, mergePacks, CardPackError } from './cardpack.js';
 
 export const LIBRARY_VERSION = 1;
 export const DEFAULT_LIBRARY_KEY = 'disasterpr-editor:library';
@@ -102,6 +102,33 @@ export function duplicateEntry(library, id, suffix = '（副本）') {
     importedStyle: source.importedStyle,
     index: library.entries.indexOf(source) + 1,
   });
+}
+
+/**
+ * 合併多個卡包為新卡包（剔除重複項目），新卡包放在第一個來源之後並設為選取。
+ * @param {string[]} ids 依此順序合併
+ * @param {{label?: string, removeSources?: boolean}} [options]
+ * @returns {{entry: object, stats: object, removed: {entry: object, index: number}[]}}
+ */
+export function mergeEntries(library, ids, { label, removeSources = false } = {}) {
+  const sources = ids.map((id) => {
+    const entry = getEntry(library, id);
+    if (!entry) throw new CardPackError('找不到指定的卡包');
+    return entry;
+  });
+  if (sources.length < 2) throw new CardPackError('請至少選擇兩個卡包進行合併');
+  const { pack, stats } = mergePacks(sources.map((e) => e.pack), { label });
+  const styles = new Set(sources.map((e) => e.importedStyle));
+  const firstIndex = Math.min(...sources.map((e) => library.entries.indexOf(e)));
+  const entry = addPack(library, pack, {
+    importedStyle: styles.size === 1 ? [...styles][0] : null,
+    index: firstIndex + 1,
+  });
+  const removed = removeSources
+    ? sources.map((s) => removeEntry(library, s.id)).filter(Boolean)
+    : [];
+  library.activeId = entry.id;
+  return { entry, stats, removed };
 }
 
 /** 標記項目已修改 */

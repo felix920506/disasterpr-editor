@@ -378,7 +378,7 @@ export function validatePack(pack) {
   pack.answers.forEach((a, i) => {
     for (const msg of validateAnswer(a)) add(Severity.ERROR, 'answer', i, null, msg);
     if (!isBlank(a)) {
-      const key = a.trim();
+      const key = answerKey(a);
       if (seenAnswers.has(key)) {
         add(Severity.WARNING, 'answer', i, null, `與第 ${seenAnswers.get(key) + 1} 個答案重複`);
       } else {
@@ -390,8 +390,8 @@ export function validatePack(pack) {
   const seenQuestions = new Map();
   pack.questions.forEach((q, i) => {
     for (const e of validateQuestion(q)) add(Severity.ERROR, 'question', i, e.field, e.message);
-    const key = SEGMENT_KEYS.map((k) => (q[k] ?? '').trim()).join('\u0000');
-    if (key !== '\u0000\u0000') {
+    const key = questionKey(q);
+    if (key !== EMPTY_QUESTION_KEY) {
       if (seenQuestions.has(key)) {
         add(Severity.WARNING, 'question', i, null, `與第 ${seenQuestions.get(key) + 1} 個題目重複`);
       } else {
@@ -401,6 +401,112 @@ export function validatePack(pack) {
   });
 
   return issues;
+}
+
+/* ------------------------------------------------------------------ */
+/* 重複判斷、合併與複製項目                                            */
+/* ------------------------------------------------------------------ */
+
+/** 答案的比對鍵：忽略前後空白 */
+export function answerKey(answer) {
+  return String(answer).trim();
+}
+
+/** 題目的比對鍵：三段文字各自忽略前後空白 */
+export function questionKey(question) {
+  return SEGMENT_KEYS.map((k) => String(question?.[k] ?? '').trim()).join('\u0000');
+}
+
+const EMPTY_QUESTION_KEY = '\u0000\u0000';
+
+/** 圖片項目的比對鍵 */
+function imageKey(item) {
+  return JSON.stringify(item);
+}
+
+/**
+ * 依比對鍵移除重複項目，保留第一次出現的項目與原本順序。
+ * @template T
+ * @param {T[]} items
+ * @param {(item: T) => string} keyOf
+ * @param {Set<string>} [seen] 已存在的鍵（會被更新）
+ * @returns {{items: T[], duplicates: number}}
+ */
+export function dedupe(items, keyOf, seen = new Set()) {
+  const out = [];
+  for (const item of items) {
+    const key = keyOf(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return { items: out, duplicates: items.length - out.length };
+}
+
+/**
+ * 合併多個卡包為一個新卡包，並剔除重複的答案與題目（包含同一卡包內的重複）。
+ * 來源卡包不會被修改。
+ * @param {object[]} packs
+ * @param {{label?: string, createdAt?: number}} [options]
+ * @returns {{pack: object, stats: {answers: number, questions: number, duplicateAnswers: number, duplicateQuestions: number, duplicateImages: number}}}
+ */
+export function mergePacks(packs, options = {}) {
+  if (!packs.length) throw new CardPackError('至少需要選擇一個卡包');
+  const pack = createPack({
+    label: options.label ?? packs.map((p) => p.label.trim()).filter(Boolean).join('＋'),
+    mode: packs[0].mode,
+    createdAt: options.createdAt,
+  });
+  const all = (key) => packs.flatMap((p) => p[key] ?? []);
+
+  const answers = dedupe(all('answers'), answerKey);
+  const questions = dedupe(all('questions'), questionKey);
+  const imageAnswers = dedupe(all('imageAnswers'), imageKey);
+  const imageQuestions = dedupe(all('imageQuestions'), imageKey);
+
+  pack.answers = [...answers.items];
+  pack.questions = questions.items.map((q) => structuredClone(q));
+  pack.imageAnswers = structuredClone(imageAnswers.items);
+  pack.imageQuestions = structuredClone(imageQuestions.items);
+
+  return {
+    pack,
+    stats: {
+      answers: pack.answers.length,
+      questions: pack.questions.length,
+      duplicateAnswers: answers.duplicates,
+      duplicateQuestions: questions.duplicates,
+      duplicateImages: imageAnswers.duplicates + imageQuestions.duplicates,
+    },
+  };
+}
+
+/**
+ * 將答案與題目加入目標卡包（會修改 target）。預設略過目標卡包中已存在或重複的項目。
+ * @param {object} target
+ * @param {{answers?: string[], questions?: object[]}} items
+ * @param {{skipDuplicates?: boolean}} [options]
+ * @returns {{answers: number, questions: number, skippedAnswers: number, skippedQuestions: number}}
+ */
+export function addItemsToPack(target, { answers = [], questions = [] } = {}, { skipDuplicates = true } = {}) {
+  let newAnswers = answers;
+  let newQuestions = questions;
+  let skippedAnswers = 0;
+  let skippedQuestions = 0;
+  if (skipDuplicates) {
+    const a = dedupe(answers, answerKey, new Set(target.answers.map(answerKey)));
+    const q = dedupe(questions, questionKey, new Set(target.questions.map(questionKey)));
+    ({ items: newAnswers, duplicates: skippedAnswers } = a);
+    ({ items: newQuestions, duplicates: skippedQuestions } = q);
+  }
+  target.answers.push(...newAnswers);
+  target.questions.push(...newQuestions.map((q) => structuredClone(q)));
+  return {
+    answers: newAnswers.length,
+    questions: newQuestions.length,
+    skippedAnswers,
+    skippedQuestions,
+  };
 }
 
 /** 卡包是否有錯誤（不含警告） */

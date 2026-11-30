@@ -17,6 +17,11 @@ import {
   parseAnswerLines,
   parseQuestionLines,
   timestampToDate,
+  mergePacks,
+  addItemsToPack,
+  answerKey,
+  questionKey,
+  questionToText,
 } from './cardpack.js';
 import {
   DEFAULT_LIBRARY_KEY,
@@ -28,6 +33,7 @@ import {
   removeEntry,
   insertEntry,
   duplicateEntry,
+  mergeEntries,
   touchEntry,
   loadLibrary,
   saveLibrary,
@@ -328,6 +334,11 @@ function renderPackList() {
   $('pack-count').textContent = library.entries.length;
   // 只剩一個空白卡包時，刪除沒有意義
   $('btn-delete').disabled = library.entries.length === 1 && !packHasContent(state.pack);
+  const single = library.entries.length < 2;
+  $('btn-merge').disabled = single;
+  $('btn-pick').disabled = single;
+  $('btn-merge').title = single ? '需要至少兩個卡包才能合併' : '選擇多個卡包合併為一個新卡包';
+  $('btn-pick').title = single ? '需要至少兩個卡包' : '從其他卡包勾選題目或答案加入目前卡包';
   $('pack-list').replaceChildren(...library.entries.map((entry) => {
     const { pack } = entry;
     const errors = validatePack(pack).filter((x) => x.severity === Severity.ERROR).length;
@@ -826,6 +837,177 @@ function downloadExport() {
 }
 
 /* ------------------------------------------------------------------ */
+/* 合併卡包                                                            */
+/* ------------------------------------------------------------------ */
+
+function checkedMergeIds() {
+  return [...$('merge-list').querySelectorAll('input:checked')].map((i) => i.value);
+}
+
+function openMerge() {
+  const activeId = state.entry.id;
+  $('merge-list').replaceChildren(...state.library.entries.map((entry) => el('li', {},
+    el('label', {},
+      el('input', { type: 'checkbox', value: entry.id, checked: entry.id === activeId }),
+      el('span', { textContent: packDisplayName(entry.pack) }),
+      el('span', { class: 'sub', textContent: `${entry.pack.questions.length} 題・${entry.pack.answers.length} 答` }),
+    ),
+  )));
+  $('merge-label').value = '';
+  $('merge-remove').checked = false;
+  showError($('merge-error'), null);
+  updateMergePreview();
+  $('dlg-merge').showModal();
+}
+
+function updateMergePreview() {
+  const ids = checkedMergeIds();
+  const packs = ids.map((id) => getEntry(state.library, id).pack);
+  showError($('merge-error'), null);
+  $('merge-confirm').disabled = packs.length < 2;
+  if (packs.length < 2) {
+    $('merge-label').placeholder = '';
+    $('merge-preview').textContent = `已選擇 ${packs.length} 個卡包，請至少選擇兩個。`;
+    return;
+  }
+  const { pack, stats } = mergePacks(packs);
+  $('merge-label').placeholder = pack.label || '合併的卡包';
+  const dup = stats.duplicateQuestions + stats.duplicateAnswers;
+  $('merge-preview').textContent =
+    `合併 ${packs.length} 個卡包 → ${stats.questions} 個題目、${stats.answers} 個答案` +
+    (dup ? `（剔除 ${stats.duplicateQuestions} 個重複題目、${stats.duplicateAnswers} 個重複答案）` : '（沒有重複項目）') +
+    (stats.duplicateImages ? `，另剔除 ${stats.duplicateImages} 個重複的圖片項目` : '');
+}
+
+function confirmMerge() {
+  const ids = checkedMergeIds();
+  if (ids.length < 2) return showError($('merge-error'), '請至少選擇兩個卡包');
+  const removeSources = $('merge-remove').checked;
+  if (removeSources && !confirm(`合併後會刪除 ${ids.length} 個原本的卡包，確定要繼續嗎？`)) return;
+  const previousActive = state.entry.id;
+  const label = $('merge-label').value.trim() || $('merge-label').placeholder;
+  const { entry, stats, removed } = mergeEntries(state.library, ids, { label, removeSources });
+  $('dlg-merge').close();
+  resetFilters();
+  renderAll();
+  saveNow();
+  toast(`已合併為「${packDisplayName(entry.pack)}」：${stats.questions} 題、${stats.answers} 答`, {
+    label: '復原',
+    run() {
+      // 依刪除的相反順序放回（索引是在合併卡包存在時記錄的），再移除合併卡包
+      for (const r of [...removed].reverse()) insertEntry(state.library, r.entry, r.index);
+      removeEntry(state.library, entry.id);
+      state.library.activeId = getEntry(state.library, previousActive) ? previousActive : null;
+      resetFilters();
+      renderAll();
+      saveNow();
+    },
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* 從其他卡包匯入（勾選）                                              */
+/* ------------------------------------------------------------------ */
+
+function pickSource() {
+  return getEntry(state.library, $('pick-source').value)?.pack ?? null;
+}
+
+function openPick() {
+  const others = state.library.entries.filter((e) => e.id !== state.entry.id);
+  if (!others.length) return;
+  $('pick-target').textContent = packDisplayName(state.pack);
+  $('pick-source').replaceChildren(...others.map((e) => el('option', {
+    value: e.id,
+    textContent: `${packDisplayName(e.pack)}（${e.pack.questions.length} 題・${e.pack.answers.length} 答）`,
+  })));
+  $('pick-filter').value = '';
+  renderPickLists();
+  $('dlg-pick').showModal();
+}
+
+function pickItem(kind, index, text, exists) {
+  return el('li', {},
+    el('label', { class: exists ? 'exists' : '' },
+      el('input', { type: 'checkbox', disabled: exists, dataset: { kind, index } }),
+      el('span', { textContent: text }),
+      ...(exists ? [el('span', { class: 'tag', textContent: '已存在' })] : []),
+    ),
+  );
+}
+
+function renderPickLists() {
+  const source = pickSource();
+  const target = state.pack;
+  if (!source) return;
+  const haveQ = new Set(target.questions.map(questionKey));
+  const haveA = new Set(target.answers.map(answerKey));
+  $('pick-q-list').replaceChildren(...source.questions.map((q, i) =>
+    pickItem('question', i, questionToText(q), haveQ.has(questionKey(q)))));
+  $('pick-a-list').replaceChildren(...source.answers.map((a, i) =>
+    pickItem('answer', i, a, haveA.has(answerKey(a)))));
+  applyPickFilter();
+}
+
+function applyPickFilter() {
+  const term = $('pick-filter').value.trim().toLowerCase();
+  for (const li of [...$('pick-q-list').children, ...$('pick-a-list').children]) {
+    li.hidden = term !== '' && !li.textContent.toLowerCase().includes(term);
+  }
+  updatePickSummary();
+}
+
+/** 可勾選（未停用且未被篩選隱藏）的核取方塊 */
+function pickBoxes(listId, { visibleOnly = true } = {}) {
+  return [...$(listId).querySelectorAll('input')].filter((i) =>
+    !i.disabled && (!visibleOnly || !i.closest('li').hidden));
+}
+
+function updatePickSummary() {
+  for (const [list, all, count] of [['pick-q-list', 'pick-q-all', 'pick-q-count'], ['pick-a-list', 'pick-a-all', 'pick-a-count']]) {
+    const boxes = pickBoxes(list);
+    const checked = boxes.filter((b) => b.checked).length;
+    $(all).checked = boxes.length > 0 && checked === boxes.length;
+    $(all).indeterminate = checked > 0 && checked < boxes.length;
+    $(all).disabled = boxes.length === 0;
+    $(count).textContent = `（${checked}／${boxes.length}）`;
+  }
+  const q = pickBoxes('pick-q-list', { visibleOnly: false }).filter((b) => b.checked).length;
+  const a = pickBoxes('pick-a-list', { visibleOnly: false }).filter((b) => b.checked).length;
+  $('pick-summary').textContent = `已勾選 ${q} 個題目、${a} 個答案`;
+  $('pick-confirm').disabled = q + a === 0;
+}
+
+function confirmPick() {
+  const source = pickSource();
+  if (!source) return;
+  const indexes = (list) => pickBoxes(list, { visibleOnly: false })
+    .filter((b) => b.checked)
+    .map((b) => Number(b.dataset.index));
+  const questions = indexes('pick-q-list').map((i) => source.questions[i]);
+  const answers = indexes('pick-a-list').map((i) => source.answers[i]);
+
+  const target = state.pack;
+  const before = { q: target.questions.length, a: target.answers.length };
+  const result = addItemsToPack(target, { questions, answers });
+  $('dlg-pick').close();
+  renderQuestions();
+  renderAnswers();
+  refresh();
+  const skipped = result.skippedQuestions + result.skippedAnswers;
+  toast(`已匯入 ${result.questions} 個題目、${result.answers} 個答案${skipped ? `（略過 ${skipped} 個重複項目）` : ''}`, {
+    label: '復原',
+    run() {
+      target.questions.splice(before.q, result.questions);
+      target.answers.splice(before.a, result.answers);
+      renderQuestions();
+      renderAnswers();
+      refresh();
+    },
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /* 啟動                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -836,6 +1018,24 @@ function init() {
   $('btn-new').addEventListener('click', newPack);
   $('btn-duplicate').addEventListener('click', duplicateCurrentPack);
   $('btn-delete').addEventListener('click', deleteCurrentPack);
+
+  $('btn-merge').addEventListener('click', openMerge);
+  $('merge-list').addEventListener('change', updateMergePreview);
+  $('merge-confirm').addEventListener('click', confirmMerge);
+
+  $('btn-pick').addEventListener('click', openPick);
+  $('pick-source').addEventListener('change', renderPickLists);
+  $('pick-filter').addEventListener('input', applyPickFilter);
+  for (const list of ['pick-q-list', 'pick-a-list']) {
+    $(list).addEventListener('change', updatePickSummary);
+  }
+  for (const [all, list] of [['pick-q-all', 'pick-q-list'], ['pick-a-all', 'pick-a-list']]) {
+    $(all).addEventListener('change', (e) => {
+      for (const box of pickBoxes(list)) box.checked = e.target.checked;
+      updatePickSummary();
+    });
+  }
+  $('pick-confirm').addEventListener('click', confirmPick);
   $('pack-list').addEventListener('click', (e) => {
     const btn = e.target.closest('.pack-item');
     if (btn) switchPack(btn.dataset.id);

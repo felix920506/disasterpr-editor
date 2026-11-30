@@ -324,6 +324,44 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .style-choice legend { font-weight: 600; font-size: 0.9rem; padding: 0; margin-bottom: 4px; }
 .style-choice label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 
+dialog.wide { width: min(920px, calc(100vw - 32px)); }
+select {
+  font: inherit; min-height: 36px; padding: 0 8px; width: 100%;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); color: var(--text);
+}
+.sidebar-actions { display: flex; gap: 6px; }
+.check-group { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.check-group legend { font-weight: 600; font-size: 0.9rem; padding: 0; margin-bottom: 6px; }
+.check-list {
+  list-style: none; margin: 0; padding: 4px;
+  border: 1px solid var(--border); border-radius: 8px;
+  max-height: 40vh; overflow: auto;
+}
+.check-list:empty::after { content: "（沒有項目）"; display: block; padding: 8px; color: var(--text-muted); font-size: 0.85rem; }
+.check-list label {
+  display: flex; gap: 8px; align-items: flex-start;
+  padding: 5px 6px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere;
+}
+.check-list label:hover { background: var(--surface-2); }
+.check-list input, .inline-check input { margin: 0.25em 0 0; flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
+.check-list .sub { color: var(--text-muted); font-size: 0.8rem; margin-left: auto; white-space: nowrap; padding-left: 8px; }
+.check-list .exists { color: var(--text-muted); cursor: default; }
+.check-list .exists:hover { background: transparent; }
+.tag { font-size: 0.75rem; padding: 0 6px; border-radius: 999px; background: var(--surface-2); color: var(--text-muted); white-space: nowrap; margin-left: auto; }
+.inline-check { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
+.select-all { font-size: 0.9rem; }
+.select-all span { color: var(--text-muted); }
+.merge-preview { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--surface-2); font-size: 0.9rem; }
+.merge-preview:empty { display: none; }
+.pick-controls { display: flex; gap: 12px; flex-wrap: wrap; }
+.pick-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.pick-summary { font-size: 0.9rem; color: var(--text-muted); }
+@media (max-width: 640px) {
+  .pick-columns { grid-template-columns: 1fr; }
+  .check-list { max-height: 30vh; }
+}
+
 /* ---------- 提示 ---------- */
 
 .toast {

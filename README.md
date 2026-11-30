@@ -4,6 +4,8 @@
 
 在瀏覽器中編輯《災難公關》遊戲的自訂卡包，純靜態網頁，可直接部署到 GitHub Pages。
 
+另有 [Discord 機器人](bot/README.md)，讓 Discord 伺服器的成員共同維護卡包，使用相同的核心邏輯。
+
 ## 目前支援範圍
 
 | 項目 | 狀態 |
@@ -105,6 +107,7 @@ desktop/main.js     桌面版主程序（app:// 協定載入網頁介面、讀�
 desktop/preload.cjs 桌面版預載腳本（提供 window.desktop）
 desktop/gamepaths.js 尋找遊戲設定檔位置（不依賴 Electron）
 build/icon.png      桌面版圖示
+bot/                Discord 機器人（見 bot/README.md）
 tests/              核心邏輯的單元測試（node:test）
 ```
 

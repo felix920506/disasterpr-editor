@@ -4,3 +4,7 @@ node_modules/
 private/
 samples/
 dist/
+
+# Discord 機器人的設定與資料
+bot/.env
+bot/data/

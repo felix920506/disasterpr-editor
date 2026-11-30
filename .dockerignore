@@ -1,0 +1,8 @@
+# 只把機器人需要的檔案送進 Docker build context
+*
+!js/cardpack.js
+!js/settings.js
+!js/library.js
+!bot/package.json
+!bot/package-lock.json
+!bot/src/

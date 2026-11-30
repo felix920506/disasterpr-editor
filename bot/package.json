@@ -1,0 +1,17 @@
+{
+  "name": "disasterpr-discord-bot",
+  "private": true,
+  "type": "module",
+  "description": "災難公關卡包 Discord 機器人：讓 Discord 伺服器成員共同編輯自訂卡包",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "restore": "node src/restore.js",
+    "test": "node --test \"tests/*.test.js\""
+  },
+  "dependencies": {
+    "discord.js": "^14.28.1"
+  }
+}

@@ -4,6 +4,8 @@
 
 在瀏覽器中編輯《災難公關》遊戲的自訂卡包，純靜態網頁，可直接部署到 GitHub Pages。
 
+另有 [Discord 機器人](bot/README.md)，讓 Discord 伺服器的成員共同維護卡包，使用相同的核心邏輯。
+
 ## 目前支援範圍
 
 | 項目 | 狀態 |
@@ -77,6 +79,7 @@ js/cardpack.js      核心業務邏輯：單一卡包的解析、驗證、輸出
 js/library.js       多卡包管理與儲存（不依賴 DOM，儲存空間可替換）
 js/settings.js      遊戲設定檔的解析與輸出（不依賴 DOM）
 js/app.js           編輯器介面
+bot/                Discord 機器人（見 bot/README.md）
 tests/              核心邏輯的單元測試（node:test）
 ```
 

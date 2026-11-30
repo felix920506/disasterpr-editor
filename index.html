@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>災難公關卡包編輯器</title>
+  <meta name="description" content="編輯災難公關遊戲的文字卡包，支援遊戲匯入／匯出格式。">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="assets/icon.svg" alt="" width="32" height="32">
+      <h1>災難公關卡包編輯器</h1>
+    </div>
+    <nav class="actions">
+      <button type="button" id="btn-new">新卡包</button>
+      <button type="button" id="btn-import">匯入</button>
+      <button type="button" id="btn-export" class="primary">匯出</button>
+    </nav>
+  </header>
+
+  <main>
+    <div id="notices" class="notices" aria-live="polite"></div>
+
+    <section class="card pack-info" aria-labelledby="pack-info-title">
+      <h2 id="pack-info-title" class="visually-hidden">卡包資訊</h2>
+      <div class="field grow">
+        <label for="pack-label">卡包名稱</label>
+        <input id="pack-label" type="text" autocomplete="off" placeholder="例如：我的卡包">
+        <p class="field-error" id="pack-label-error" hidden></p>
+      </div>
+      <dl class="meta">
+        <div><dt>類型</dt><dd id="pack-mode">—</dd></div>
+        <div><dt>建立時間</dt><dd id="pack-created">—</dd></div>
+        <div><dt>題目</dt><dd id="stat-questions">0</dd></div>
+        <div><dt>答案</dt><dd id="stat-answers">0</dd></div>
+      </dl>
+    </section>
+
+    <section class="card validation" id="validation" hidden>
+      <h2 id="validation-title"></h2>
+      <ul id="validation-list"></ul>
+    </section>
+
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tab-questions" aria-controls="panel-questions" aria-selected="true">
+        題目 <span class="badge" id="tab-count-questions">0</span>
+      </button>
+      <button type="button" role="tab" id="tab-answers" aria-controls="panel-answers" aria-selected="false">
+        答案 <span class="badge" id="tab-count-answers">0</span>
+      </button>
+    </div>
+
+    <section class="card panel" id="panel-questions" role="tabpanel" aria-labelledby="tab-questions">
+      <form class="add-bar add-question" id="add-question-form" autocomplete="off">
+        <div class="q-inputs">
+          <input name="segmentA" type="text" placeholder="第一段文字" aria-label="新題目第一段文字">
+          <span class="blank" aria-hidden="true"></span>
+          <input name="segmentB" type="text" placeholder="第二段文字" aria-label="新題目第二段文字">
+          <span class="blank" aria-hidden="true"></span>
+          <input name="segmentC" type="text" placeholder="第三段文字（可留空）" aria-label="新題目第三段文字（可留空）">
+        </div>
+        <button type="submit" class="primary">新增題目</button>
+      </form>
+      <p class="hint" id="add-question-error" role="alert" hidden></p>
+      <div class="list-toolbar">
+        <input type="search" id="filter-questions" placeholder="搜尋題目…" aria-label="搜尋題目">
+        <button type="button" id="bulk-questions">批次新增</button>
+      </div>
+      <ol class="item-list question-list" id="question-list"></ol>
+      <p class="empty" id="questions-empty">還沒有題目。在上方輸入文字新增，或使用「批次新增」。</p>
+    </section>
+
+    <section class="card panel" id="panel-answers" role="tabpanel" aria-labelledby="tab-answers" hidden>
+      <form class="add-bar" id="add-answer-form" autocomplete="off">
+        <input name="answer" type="text" placeholder="輸入答案後按 Enter" aria-label="新答案">
+        <button type="submit" class="primary">新增答案</button>
+      </form>
+      <p class="hint" id="add-answer-error" role="alert" hidden></p>
+      <div class="list-toolbar">
+        <input type="search" id="filter-answers" placeholder="搜尋答案…" aria-label="搜尋答案">
+        <button type="button" id="bulk-answers">批次新增</button>
+      </div>
+      <ol class="item-list answer-list" id="answer-list"></ol>
+      <p class="empty" id="answers-empty">還沒有答案。在上方輸入文字新增，或使用「批次新增」。</p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>目前支援遊戲「匯入／匯出」的文字卡包格式。圖片卡包與遊戲存檔格式尚未支援。內容會自動暫存在此瀏覽器中。</p>
+  </footer>
+
+  <!-- 匯入 -->
+  <dialog id="dlg-import" aria-labelledby="dlg-import-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-import-title">匯入卡包</h2>
+      <p class="hint">貼上從遊戲匯出的卡包內容。新版（<code>\uXXXX</code>）與舊版（原始字元）格式都可以匯入。</p>
+      <textarea id="import-text" rows="10" spellcheck="false" placeholder='{"mode":"general","label":"…","answers":[…],"questions":[…]}'></textarea>
+      <p class="field-error" id="import-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="import-paste">從剪貼簿貼上</button>
+        <label class="button">開啟檔案<input type="file" id="import-file" accept=".json,.txt,text/plain,application/json" hidden></label>
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate>取消</button>
+        <button type="button" id="import-confirm" class="primary">匯入</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 匯出 -->
+  <dialog id="dlg-export" aria-labelledby="dlg-export-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-export-title">匯出卡包</h2>
+      <fieldset class="style-choice">
+        <legend>輸出格式</legend>
+        <label><input type="radio" name="export-style" value="escaped" checked> 新版（<code>\uXXXX</code>）</label>
+        <label><input type="radio" name="export-style" value="raw"> 舊版（原始字元）</label>
+      </fieldset>
+      <p class="hint" id="export-style-hint" hidden></p>
+      <p class="field-error" id="export-error" role="alert" hidden></p>
+      <textarea id="export-text" rows="10" readonly spellcheck="false"></textarea>
+      <div class="dialog-actions">
+        <button type="button" id="export-download">下載檔案</button>
+        <span class="spacer"></span>
+        <button value="close">關閉</button>
+        <button type="button" id="export-copy" class="primary">複製到剪貼簿</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 批次新增 -->
+  <dialog id="dlg-bulk" aria-labelledby="dlg-bulk-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-bulk-title">批次新增</h2>
+      <p class="hint" id="bulk-hint"></p>
+      <textarea id="bulk-text" rows="12" spellcheck="false"></textarea>
+      <p class="field-error" id="bulk-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="cancel" formnovalidate>取消</button>
+        <button type="button" id="bulk-confirm" class="primary">新增</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden>
+    <span id="toast-text"></span>
+    <button type="button" id="toast-action" hidden></button>
+  </div>
+
+  <noscript><p class="noscript">此編輯器需要啟用 JavaScript。</p></noscript>
+</body>
+</html>

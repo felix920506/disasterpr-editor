@@ -1,0 +1,10 @@
+{
+  "name": "disasterpr-editor",
+  "private": true,
+  "type": "module",
+  "description": "災難公關卡包編輯器",
+  "scripts": {
+    "test": "node --test tests/",
+    "start": "python3 -m http.server 8000"
+  }
+}

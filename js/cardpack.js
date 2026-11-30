@@ -1,0 +1,488 @@
+/**
+ * 災難公關卡包核心邏輯
+ *
+ * 本模組不依賴 DOM，可在瀏覽器或 Node.js（ES Module）中使用。
+ * 目前支援：遊戲「匯入／匯出」功能（剪貼簿）使用的單一文字卡包格式。
+ * 尚未支援：遊戲存檔格式（可包含多個卡包）、圖片卡包的編輯。
+ *
+ * 卡包 JSON 結構（以遊戲匯出為準）：
+ * {
+ *   "mode": "general",
+ *   "label": "卡包名稱",
+ *   "createdAt": 1700000000,          // Unix 時間（秒）
+ *   "answers": ["答案", ...],
+ *   "questions": [{ "segmentA": "", "segmentB": "", "segmentC": "" }, ...],
+ *   "imageAnswers": [],
+ *   "imageQuestions": []
+ * }
+ *
+ * 題目格式：segmentA ＿＿ segmentB ＿＿ segmentC
+ *   segmentC（第三段文字）可以留空。
+ */
+
+/** 輸出樣式 */
+export const OutputStyle = Object.freeze({
+  /** 新版遊戲：非 ASCII 字元輸出為 \uXXXX（預設） */
+  ESCAPED: 'escaped',
+  /** 舊版遊戲：直接輸出原本的 Unicode 字元 */
+  RAW: 'raw',
+});
+
+/** 偵測到的輸入樣式 */
+export const InputStyle = Object.freeze({
+  ESCAPED: 'escaped',
+  RAW: 'raw',
+  /** 內容只有 ASCII，無法判斷新舊版本 */
+  ASCII: 'ascii',
+});
+
+export const DEFAULT_MODE = 'general';
+
+/** 卡包已知欄位，輸出時依此順序排列（與遊戲匯出一致），其他未知欄位會保留並接在後面 */
+export const PACK_KEYS = Object.freeze([
+  'mode',
+  'label',
+  'createdAt',
+  'answers',
+  'questions',
+  'imageAnswers',
+  'imageQuestions',
+]);
+
+export const SEGMENT_KEYS = Object.freeze(['segmentA', 'segmentB', 'segmentC']);
+
+export const Severity = Object.freeze({ ERROR: 'error', WARNING: 'warning' });
+
+export class CardPackError extends Error {
+  constructor(message, options) {
+    super(message, options);
+    this.name = 'CardPackError';
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 建立                                                                */
+/* ------------------------------------------------------------------ */
+
+/** 目前時間（Unix 秒） */
+export function nowTimestamp() {
+  return Math.floor(Date.now() / 1000);
+}
+
+/**
+ * 建立新的空白文字卡包。
+ * @param {{label?: string, mode?: string, createdAt?: number}} [init]
+ */
+export function createPack(init = {}) {
+  return {
+    mode: init.mode ?? DEFAULT_MODE,
+    label: init.label ?? '',
+    createdAt: init.createdAt ?? nowTimestamp(),
+    answers: [],
+    questions: [],
+    imageAnswers: [],
+    imageQuestions: [],
+  };
+}
+
+/**
+ * 建立題目物件。
+ * 可傳入 (a, b, c)、陣列 [a, b, c?] 或 {segmentA, segmentB, segmentC?}。
+ */
+export function createQuestion(a = '', b = '', c = '') {
+  if (Array.isArray(a)) {
+    if (a.length < 2 || a.length > 3) {
+      throw new CardPackError('題目必須由 2 至 3 段文字構成');
+    }
+    [a, b, c = ''] = a;
+  } else if (a !== null && typeof a === 'object') {
+    ({ segmentA: a = '', segmentB: b = '', segmentC: c = '' } = a);
+  }
+  return { segmentA: String(a), segmentB: String(b), segmentC: String(c ?? '') };
+}
+
+/** 深層複製卡包 */
+export function clonePack(pack) {
+  return structuredClone(pack);
+}
+
+/* ------------------------------------------------------------------ */
+/* 解析                                                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 偵測 JSON 原始文字使用的字元樣式（新版 \uXXXX 或舊版原始字元）。
+ * @param {string} text
+ * @returns {'escaped'|'raw'|'ascii'}
+ */
+export function detectInputStyle(text) {
+  // 非跳脫的 \uXXXX（前面的反斜線數量為偶數）
+  if (/(?<!\\)(?:\\\\)*\\u[0-9a-fA-F]{4}/.test(text)) return InputStyle.ESCAPED;
+  if (/[^\x00-\x7f]/.test(text)) return InputStyle.RAW;
+  return InputStyle.ASCII;
+}
+
+function typeName(v) {
+  if (v === null) return 'null';
+  if (Array.isArray(v)) return '陣列';
+  return { string: '字串', number: '數字', boolean: '布林值', object: '物件' }[typeof v] ?? typeof v;
+}
+
+/**
+ * 將遊戲匯出的卡包 JSON 文字解析為卡包物件。
+ * 新舊版本（\uXXXX 或原始字元）皆可解析。
+ *
+ * @param {string} text
+ * @returns {{pack: object, inputStyle: string, notices: string[]}}
+ * @throws {CardPackError} 格式錯誤時
+ */
+export function parsePack(text) {
+  if (typeof text !== 'string') throw new CardPackError('輸入必須是文字');
+  const trimmed = text.replace(/^﻿/, '').trim();
+  if (!trimmed) throw new CardPackError('輸入內容是空的');
+
+  let data;
+  try {
+    data = JSON.parse(trimmed);
+  } catch (err) {
+    throw new CardPackError(`不是有效的 JSON：${err.message}`, { cause: err });
+  }
+  return { ...fromJSON(data), inputStyle: detectInputStyle(trimmed) };
+}
+
+/**
+ * 將已解析的 JSON 值轉換為卡包物件並檢查結構。
+ * @param {unknown} data
+ * @returns {{pack: object, notices: string[]}}
+ */
+export function fromJSON(data) {
+  const notices = [];
+
+  if (Array.isArray(data)) {
+    throw new CardPackError(
+      '輸入是陣列，看起來不是單一卡包的匯出內容（可能是遊戲存檔，目前版本尚未支援）',
+    );
+  }
+  if (data === null || typeof data !== 'object') {
+    throw new CardPackError(`卡包必須是 JSON 物件，收到的是${typeName(data)}`);
+  }
+  if (!('answers' in data) && !('questions' in data)) {
+    throw new CardPackError(
+      '找不到 answers 或 questions 欄位，看起來不是遊戲匯出的卡包（遊戲存檔格式目前尚未支援）',
+    );
+  }
+
+  const pack = {};
+
+  // mode
+  if (data.mode === undefined) {
+    pack.mode = DEFAULT_MODE;
+    notices.push(`缺少 mode 欄位，已設為「${DEFAULT_MODE}」`);
+  } else if (typeof data.mode !== 'string') {
+    throw new CardPackError(`mode 必須是字串，收到的是${typeName(data.mode)}`);
+  } else {
+    pack.mode = data.mode;
+  }
+
+  // label
+  if (data.label === undefined) {
+    pack.label = '';
+    notices.push('缺少 label（卡包名稱）欄位');
+  } else if (typeof data.label !== 'string') {
+    throw new CardPackError(`label 必須是字串，收到的是${typeName(data.label)}`);
+  } else {
+    pack.label = data.label;
+  }
+
+  // createdAt
+  if (data.createdAt === undefined) {
+    pack.createdAt = nowTimestamp();
+    notices.push('缺少 createdAt 欄位，已設為目前時間');
+  } else if (typeof data.createdAt !== 'number' || !Number.isFinite(data.createdAt)) {
+    throw new CardPackError(`createdAt 必須是數字，收到的是${typeName(data.createdAt)}`);
+  } else {
+    pack.createdAt = data.createdAt;
+  }
+
+  // answers
+  const answers = data.answers ?? [];
+  if (!Array.isArray(answers)) {
+    throw new CardPackError(`answers 必須是陣列，收到的是${typeName(answers)}`);
+  }
+  pack.answers = answers.map((a, i) => {
+    if (typeof a !== 'string') {
+      throw new CardPackError(`第 ${i + 1} 個答案必須是字串，收到的是${typeName(a)}`);
+    }
+    return a;
+  });
+
+  // questions
+  const questions = data.questions ?? [];
+  if (!Array.isArray(questions)) {
+    throw new CardPackError(`questions 必須是陣列，收到的是${typeName(questions)}`);
+  }
+  pack.questions = questions.map((q, i) => {
+    if (q === null || typeof q !== 'object' || Array.isArray(q)) {
+      throw new CardPackError(`第 ${i + 1} 個題目必須是物件，收到的是${typeName(q)}`);
+    }
+    for (const key of SEGMENT_KEYS) {
+      const v = q[key];
+      if (v === undefined || v === null) {
+        if (key === 'segmentC') continue;
+        throw new CardPackError(`第 ${i + 1} 個題目缺少 ${key}`);
+      }
+      if (typeof v !== 'string') {
+        throw new CardPackError(`第 ${i + 1} 個題目的 ${key} 必須是字串，收到的是${typeName(v)}`);
+      }
+    }
+    // 保留題目中的未知欄位
+    return { ...q, ...createQuestion(q) };
+  });
+
+  // 圖片卡包內容：本版不支援編輯，但原樣保留
+  for (const key of ['imageAnswers', 'imageQuestions']) {
+    const v = data[key] ?? [];
+    if (!Array.isArray(v)) {
+      throw new CardPackError(`${key} 必須是陣列，收到的是${typeName(v)}`);
+    }
+    pack[key] = structuredClone(v);
+  }
+  if (pack.imageAnswers.length || pack.imageQuestions.length) {
+    notices.push(
+      `此卡包含有圖片內容（${pack.imageAnswers.length} 個圖片答案、${pack.imageQuestions.length} 個圖片題目），目前版本無法編輯，匯出時會原樣保留`,
+    );
+  }
+
+  // 保留未知欄位
+  const unknownKeys = Object.keys(data).filter((k) => !PACK_KEYS.includes(k));
+  for (const k of unknownKeys) pack[k] = structuredClone(data[k]);
+  if (unknownKeys.length) {
+    notices.push(`含有未知欄位（${unknownKeys.join('、')}），匯出時會原樣保留`);
+  }
+
+  return { pack, notices };
+}
+
+/* ------------------------------------------------------------------ */
+/* 輸出                                                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 將 JSON 字串中所有非 ASCII 字元轉為 \uXXXX（小寫十六進位，與遊戲新版一致）。
+ * JSON.stringify 產生的字串中，非 ASCII 字元只會出現在字串值內，因此可安全替換。
+ * @param {string} json
+ */
+export function escapeNonAscii(json) {
+  return json.replace(
+    /[\u007f-￿]/g,
+    (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
+  );
+}
+
+/** 依遊戲匯出的欄位順序產生要輸出的純物件 */
+export function toJSON(pack) {
+  const out = {};
+  for (const key of PACK_KEYS) {
+    if (key === 'questions') {
+      out.questions = (pack.questions ?? []).map((q) => {
+        const { segmentA, segmentB, segmentC, ...rest } = q;
+        return { segmentA, segmentB, segmentC: segmentC ?? '', ...rest };
+      });
+    } else if (key === 'answers' || key === 'imageAnswers' || key === 'imageQuestions') {
+      out[key] = pack[key] ?? [];
+    } else if (pack[key] !== undefined) {
+      out[key] = pack[key];
+    }
+  }
+  for (const key of Object.keys(pack)) {
+    if (!PACK_KEYS.includes(key)) out[key] = pack[key];
+  }
+  return out;
+}
+
+/**
+ * 將卡包輸出為遊戲可匯入的 JSON 文字（單行、無多餘空白）。
+ * @param {object} pack
+ * @param {{style?: 'escaped'|'raw'}} [options] 預設為新版 \uXXXX 樣式
+ */
+export function serializePack(pack, { style = OutputStyle.ESCAPED } = {}) {
+  const json = JSON.stringify(toJSON(pack));
+  if (style === OutputStyle.ESCAPED) return escapeNonAscii(json);
+  if (style === OutputStyle.RAW) return json;
+  throw new CardPackError(`未知的輸出樣式：${style}`);
+}
+
+/* ------------------------------------------------------------------ */
+/* 驗證                                                                */
+/* ------------------------------------------------------------------ */
+
+/** 字串是否「只有空白」（非空字串但去除空白後為空） */
+export function isWhitespaceOnly(s) {
+  return typeof s === 'string' && s.length > 0 && s.trim().length === 0;
+}
+
+/** 字串是否為空或只有空白 */
+export function isBlank(s) {
+  return typeof s !== 'string' || s.trim().length === 0;
+}
+
+/**
+ * 驗證單一答案。
+ * @returns {string[]} 錯誤訊息（空陣列表示通過）
+ */
+export function validateAnswer(answer) {
+  if (typeof answer !== 'string') return ['答案必須是字串'];
+  if (answer.length === 0) return ['答案不能是空的'];
+  if (isWhitespaceOnly(answer)) return ['答案不能只有空格'];
+  return [];
+}
+
+const SEGMENT_LABELS = { segmentA: '第一段文字', segmentB: '第二段文字', segmentC: '第三段文字' };
+
+/**
+ * 驗證單一題目。
+ * @returns {{field: string|null, message: string}[]} 錯誤（空陣列表示通過）
+ */
+export function validateQuestion(question) {
+  const errors = [];
+  for (const key of SEGMENT_KEYS) {
+    const v = question?.[key] ?? (key === 'segmentC' ? '' : undefined);
+    if (typeof v !== 'string') {
+      errors.push({ field: key, message: `${SEGMENT_LABELS[key]}必須是字串` });
+    } else if (isWhitespaceOnly(v)) {
+      errors.push({ field: key, message: `${SEGMENT_LABELS[key]}不能只有空格` });
+    }
+  }
+  if (!errors.length && SEGMENT_KEYS.every((k) => (question[k] ?? '') === '')) {
+    errors.push({ field: null, message: '題目不能完全沒有文字' });
+  }
+  return errors;
+}
+
+/**
+ * 驗證整個卡包。
+ * @returns {{severity: 'error'|'warning', kind: 'pack'|'answer'|'question', index: number|null, field: string|null, message: string}[]}
+ */
+export function validatePack(pack) {
+  const issues = [];
+  const add = (severity, kind, index, field, message) =>
+    issues.push({ severity, kind, index, field, message });
+
+  if (isBlank(pack.label)) {
+    add(Severity.ERROR, 'pack', null, 'label', '卡包名稱不能是空的或只有空格');
+  }
+  if (!pack.answers.length) add(Severity.WARNING, 'pack', null, 'answers', '卡包沒有任何答案');
+  if (!pack.questions.length) add(Severity.WARNING, 'pack', null, 'questions', '卡包沒有任何題目');
+
+  const seenAnswers = new Map();
+  pack.answers.forEach((a, i) => {
+    for (const msg of validateAnswer(a)) add(Severity.ERROR, 'answer', i, null, msg);
+    if (!isBlank(a)) {
+      const key = a.trim();
+      if (seenAnswers.has(key)) {
+        add(Severity.WARNING, 'answer', i, null, `與第 ${seenAnswers.get(key) + 1} 個答案重複`);
+      } else {
+        seenAnswers.set(key, i);
+      }
+    }
+  });
+
+  const seenQuestions = new Map();
+  pack.questions.forEach((q, i) => {
+    for (const e of validateQuestion(q)) add(Severity.ERROR, 'question', i, e.field, e.message);
+    const key = SEGMENT_KEYS.map((k) => (q[k] ?? '').trim()).join('\u0000');
+    if (key !== '\u0000\u0000') {
+      if (seenQuestions.has(key)) {
+        add(Severity.WARNING, 'question', i, null, `與第 ${seenQuestions.get(key) + 1} 個題目重複`);
+      } else {
+        seenQuestions.set(key, i);
+      }
+    }
+  });
+
+  return issues;
+}
+
+/** 卡包是否有錯誤（不含警告） */
+export function hasErrors(pack) {
+  return validatePack(pack).some((i) => i.severity === Severity.ERROR);
+}
+
+/* ------------------------------------------------------------------ */
+/* 文字表示                                                            */
+/* ------------------------------------------------------------------ */
+
+/** 預設的空格（填答處）表示 */
+export const DEFAULT_BLANK = '＿＿＿';
+
+/**
+ * 將題目轉換為可閱讀的文字，例如「今天的＿＿＿要感謝＿＿＿。」
+ * @param {object} question
+ * @param {string} [blank]
+ */
+export function questionToText(question, blank = DEFAULT_BLANK) {
+  return `${question.segmentA}${blank}${question.segmentB}${blank}${question.segmentC ?? ''}`;
+}
+
+/**
+ * 將一行文字解析為題目。填答處以連續 3 個以上的底線（_ 或 ＿）表示。
+ * 例：「今天的___要感謝___。」→ {segmentA:'今天的', segmentB:'要感謝', segmentC:'。'}
+ *    「___是誰的錯？」  → {segmentA:'', segmentB:'是誰的錯？', segmentC:''}
+ * 必須有 1 或 2 個填答處（只有 1 個時，第三段文字留空）。
+ * @param {string} line
+ * @throws {CardPackError}
+ */
+export function parseQuestionText(line) {
+  const parts = String(line).split(/[_＿]{3,}/);
+  if (parts.length < 2 || parts.length > 3) {
+    throw new CardPackError('題目必須包含 1 或 2 個填答處（以 ___ 表示）');
+  }
+  return createQuestion(parts);
+}
+
+/**
+ * 解析多行答案文字（每行一個答案，略過空白行）。
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function parseAnswerLines(text) {
+  return String(text)
+    .split(/\r?\n/)
+    .filter((l) => l.trim().length > 0);
+}
+
+/**
+ * 解析多行題目文字（每行一個題目，略過空白行）。
+ * @param {string} text
+ * @returns {{questions: object[], errors: {line: number, text: string, message: string}[]}}
+ */
+export function parseQuestionLines(text) {
+  const questions = [];
+  const errors = [];
+  String(text)
+    .split(/\r?\n/)
+    .forEach((l, i) => {
+      if (!l.trim()) return;
+      try {
+        questions.push(parseQuestionText(l));
+      } catch (err) {
+        errors.push({ line: i + 1, text: l, message: err.message });
+      }
+    });
+  return { questions, errors };
+}
+
+/** 將 Unix 秒轉為 Date */
+export function timestampToDate(ts) {
+  return new Date(ts * 1000);
+}
+
+/** 卡包統計 */
+export function packStats(pack) {
+  return {
+    answers: pack.answers.length,
+    questions: pack.questions.length,
+    imageAnswers: pack.imageAnswers?.length ?? 0,
+    imageQuestions: pack.imageQuestions?.length ?? 0,
+  };
+}

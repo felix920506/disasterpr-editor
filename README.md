@@ -1,5 +1,95 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# disasterpr-editor
+# 災難公關卡包編輯器
 
-Created in [T3 Code](https://t3.codes).
+在瀏覽器中編輯《災難公關》遊戲的自訂卡包，純靜態網頁，可直接部署到 GitHub Pages。
+
+## 目前支援範圍
+
+| 項目 | 狀態 |
+| --- | --- |
+| 文字卡包（答案、題目） | ✅ 支援 |
+| 遊戲「匯入／匯出」格式（剪貼簿，單一卡包） | ✅ 支援 |
+| 新版輸出（非 ASCII 字元轉為 `\uXXXX`） | ✅ 支援（預設） |
+| 舊版輸出（直接輸出 Unicode 字元） | ✅ 支援 |
+| 圖片卡包 | ⏳ 尚未支援（匯入時會原樣保留圖片內容，但無法編輯） |
+| 遊戲存檔格式（可含多個卡包） | ⏳ 尚未支援 |
+
+匯入時新舊兩種格式都可以讀取，並會顯示偵測到的格式；匯出時可選擇新版或舊版，選擇會記在瀏覽器中。
+
+## 卡包規則
+
+- **答案**：一個字串，不能是空的，也不能只有空格。
+- **題目**：`第一段文字 ＿＿ 第二段文字 ＿＿ 第三段文字`，對應 JSON 中的 `segmentA`、`segmentB`、`segmentC`。
+  - 第三段文字可以留空。
+  - 每段文字都不能「只有空格」；整個題目不能完全沒有文字。
+- **卡包名稱**（`label`）不能是空的。
+- 重複的答案或題目會顯示為「提醒」，不會阻擋匯出。
+
+## 使用方式
+
+1. 在遊戲中匯出卡包（會複製到剪貼簿），在編輯器按「匯入」貼上。也可以開啟檔案或直接把檔案拖進頁面。
+2. 編輯題目與答案。可使用「批次新增」一次貼上多行：
+   - 答案：每行一個。
+   - 題目：每行一個，用 `___`（3 個以上的半形或全形底線）表示填答處，例如 `今天的___要感謝___。`、`___是誰的錯？`。
+3. 按「匯出」，選擇格式後複製到剪貼簿，再到遊戲中匯入。
+
+編輯中的內容會自動暫存在瀏覽器（localStorage），重新整理頁面不會遺失。
+
+## 專案結構
+
+```
+index.html          頁面
+css/style.css       樣式（支援深色模式）
+js/cardpack.js      核心業務邏輯（不依賴 DOM，可獨立使用）
+js/app.js           編輯器介面
+tests/              核心邏輯的單元測試（node:test）
+```
+
+## 核心模組 `js/cardpack.js`
+
+核心邏輯都在這個 ES Module 中，不依賴 DOM，可在瀏覽器或 Node.js 中重複使用（例如寫轉檔腳本、機器人等）。
+
+```js
+import { parsePack, serializePack, validatePack, createPack, createQuestion } from './js/cardpack.js';
+
+const { pack, inputStyle, notices } = parsePack(clipboardText); // inputStyle: 'escaped' | 'raw' | 'ascii'
+pack.answers.push('新答案');
+pack.questions.push(createQuestion('今天的', '要感謝', '。'));
+
+const issues = validatePack(pack);            // [{ severity, kind, index, field, message }]
+const text = serializePack(pack);             // 新版 \uXXXX 樣式（預設）
+const legacy = serializePack(pack, { style: 'raw' }); // 舊版樣式
+```
+
+主要 API：
+
+| 函式 | 說明 |
+| --- | --- |
+| `parsePack(text)` | 解析匯出文字，回傳 `{ pack, inputStyle, notices }`；格式錯誤時丟出 `CardPackError` |
+| `fromJSON(data)` | 從已解析的 JSON 值建立卡包並檢查結構 |
+| `serializePack(pack, { style })` | 輸出為遊戲可匯入的單行 JSON；`style` 為 `'escaped'`（預設）或 `'raw'` |
+| `toJSON(pack)` | 依遊戲欄位順序產生純物件 |
+| `escapeNonAscii(json)` | 將 JSON 字串中的非 ASCII 字元轉為 `\uXXXX` |
+| `detectInputStyle(text)` | 判斷輸入文字是新版、舊版或純 ASCII |
+| `createPack(init)` / `createQuestion(a, b, c)` | 建立新卡包／題目 |
+| `validatePack(pack)` / `validateAnswer(s)` / `validateQuestion(q)` | 驗證 |
+| `questionToText(q, blank)` / `parseQuestionText(line)` | 題目與 `今天的___要感謝___。` 文字互轉 |
+| `parseAnswerLines(text)` / `parseQuestionLines(text)` | 解析多行文字（批次新增用） |
+
+未知欄位（包含圖片卡包內容）會原樣保留，匯出時接在已知欄位之後，因此「匯入 → 不修改 → 匯出」會得到與原文完全相同的內容。
+
+## 開發
+
+ES Module 無法從 `file://` 載入，請用本機伺服器開啟：
+
+```sh
+npm start          # 等同 python3 -m http.server 8000，然後開啟 http://localhost:8000
+npm test           # 執行單元測試（需要 Node.js 20 以上）
+```
+
+## 部署到 GitHub Pages
+
+專案附有 `.github/workflows/pages.yml`：推送到 `main` 時會先跑測試，通過後部署網站。
+
+第一次使用前，到 GitHub 儲存庫的 **Settings → Pages → Build and deployment**，將 **Source** 設為 **GitHub Actions**。

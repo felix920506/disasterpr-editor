@@ -1,0 +1,113 @@
+/**
+ * 災難公關卡包 Discord 機器人進入點。
+ */
+import { Client, Events, GatewayIntentBits } from 'discord.js';
+import { loadConfig, loadEnvFile } from './config.js';
+import { openDatabase } from './db.js';
+import { GitSync, redact } from './git.js';
+import { createInteractionHandler } from './handlers.js';
+import { JsonMirror } from './mirror.js';
+import { restoreFromBackup } from './restore.js';
+import { PackStore } from './store.js';
+import { commandData } from './commands.js';
+
+const time = () => new Date().toISOString();
+const logger = {
+  log: (...args) => console.log(time(), ...args),
+  warn: (...args) => console.warn(time(), ...args),
+  error: (...args) => console.error(time(), ...args),
+};
+
+async function main() {
+  loadEnvFile();
+  const config = loadConfig();
+  if (!config.token) {
+    console.error('請在 bot/.env 或環境變數中設定 DISCORD_TOKEN（可參考 .env.example）');
+    process.exitCode = 1;
+    return;
+  }
+
+  // 1. Git（必須在寫入備份之前初始化，才能在新主機上從遠端取回備份）
+  let git = null;
+  if (config.git.enabled) {
+    git = new GitSync({ dir: config.backupDir, ...config.git, logger });
+    try {
+      const { restoredFromRemote } = await git.init();
+      if (restoredFromRemote) logger.log('已從遠端 Git 倉庫取回備份');
+      logger.log(`Git 同步已啟用：${config.git.remote ? redact(config.git.remote) : '只在本機提交'}`);
+    } catch (err) {
+      logger.error(`Git 初始化失敗，本次執行停用 Git 同步：${err.message}`);
+      git = null;
+    }
+  }
+
+  // 2. 資料庫；資料庫是空的而備份有資料時自動還原
+  const mirror = new JsonMirror({ dir: config.backupDir, style: config.packFileStyle });
+  const store = new PackStore(openDatabase(config.dbPath));
+  if (store.isEmpty() && mirror.hasData()) {
+    const { guilds, packs, errors } = restoreFromBackup(store, mirror);
+    for (const e of errors) logger.warn(`略過無法讀取的備份檔 ${e.file}：${e.message}`);
+    logger.log(`資料庫是空的，已從 JSON 備份還原 ${guilds} 個伺服器、${packs} 個卡包`);
+  }
+
+  // 3. 確保備份與資料庫一致，之後每次修改都寫出備份
+  const stats = mirror.syncAll(store);
+  logger.log(`JSON 備份：${config.backupDir}（${stats.packs} 個卡包）`);
+  store.on((event) => {
+    try {
+      mirror.apply(store, event);
+    } catch (err) {
+      logger.error(`寫出 JSON 備份失敗：${err.message}`);
+    }
+    git?.schedule(event.actor ? `${event.summary}（${event.actor.name}）` : event.summary);
+  });
+  if (git) {
+    git.schedule('同步卡包備份');
+    git.flush().catch(() => {});
+  }
+
+  // 4. Discord
+  const client = new Client({
+    intents: [GatewayIntentBits.Guilds],
+    // 卡包內容可能包含 @everyone 等文字，一律不觸發提及
+    allowedMentions: { parse: [] },
+  });
+  const handle = createInteractionHandler({ store, mirror, git, logger });
+  client.on(Events.InteractionCreate, handle);
+  client.on(Events.Error, (err) => logger.error(err));
+  client.once(Events.ClientReady, async (c) => {
+    logger.log(`已登入為 ${c.user.tag}，加入了 ${c.guilds.cache.size} 個伺服器`);
+    if (config.registerCommands) {
+      try {
+        await c.application.commands.set(commandData(), config.commandGuildId ?? undefined);
+        logger.log(config.commandGuildId ? `已註冊指令到伺服器 ${config.commandGuildId}` : '已註冊全域指令');
+      } catch (err) {
+        logger.error(`註冊指令失敗：${err.message}`);
+      }
+    }
+  });
+
+  let stopping = false;
+  const shutdown = async (signal) => {
+    if (stopping) return;
+    stopping = true;
+    logger.log(`收到 ${signal}，正在關閉…`);
+    if (git) {
+      try {
+        await git.flush();
+      } catch { /* 已記錄 */ }
+    }
+    await client.destroy();
+    store.db.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+  await client.login(config.token);
+}
+
+main().catch((err) => {
+  logger.error(err);
+  process.exitCode = 1;
+});

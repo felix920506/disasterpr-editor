@@ -3,3 +3,7 @@ node_modules/
 # 私人範例卡包，請勿提交
 private/
 samples/
+
+# Discord 機器人的設定與資料
+bot/.env
+bot/data/

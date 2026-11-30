@@ -1,0 +1,60 @@
+/**
+ * 讀取機器人設定（環境變數，或 bot/.env 檔案）。
+ */
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { OutputStyle } from '../../js/cardpack.js';
+
+export const BOT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** 讀取 bot/.env（若存在）。已設定的環境變數優先。 */
+export function loadEnvFile(file = path.join(BOT_ROOT, '.env')) {
+  try {
+    process.loadEnvFile(file);
+    return true;
+  } catch (err) {
+    if (err?.code === 'ENOENT') return false;
+    throw err;
+  }
+}
+
+function bool(value, fallback) {
+  if (value === undefined || value === '') return fallback;
+  return /^(1|true|yes|on)$/i.test(String(value).trim());
+}
+
+function int(value, fallback) {
+  const n = Number.parseInt(value, 10);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+/**
+ * @param {Record<string, string|undefined>} env
+ */
+export function loadConfig(env = process.env) {
+  const dataDir = path.resolve(BOT_ROOT, env.DATA_DIR || 'data');
+  const packFileStyle = (env.PACK_FILE_STYLE || OutputStyle.ESCAPED).toLowerCase();
+  if (!Object.values(OutputStyle).includes(packFileStyle)) {
+    throw new Error(`PACK_FILE_STYLE 必須是 escaped 或 raw，收到「${env.PACK_FILE_STYLE}」`);
+  }
+  const remote = env.GIT_REMOTE_URL?.trim() || null;
+
+  return {
+    token: env.DISCORD_TOKEN?.trim() || null,
+    /** 只把指令註冊到這個伺服器（測試用，更新會立即生效）；留空則註冊為全域指令 */
+    commandGuildId: env.DISCORD_GUILD_ID?.trim() || null,
+    registerCommands: bool(env.REGISTER_COMMANDS, true),
+    dataDir,
+    dbPath: path.resolve(dataDir, env.DB_FILE || 'bot.db'),
+    backupDir: path.resolve(dataDir, env.BACKUP_DIR || 'backup'),
+    packFileStyle,
+    git: {
+      enabled: bool(env.GIT_ENABLED, Boolean(remote)),
+      remote,
+      branch: env.GIT_BRANCH?.trim() || 'main',
+      authorName: env.GIT_AUTHOR_NAME?.trim() || '災難公關卡包機器人',
+      authorEmail: env.GIT_AUTHOR_EMAIL?.trim() || 'disasterpr-bot@localhost',
+      commitDelayMs: int(env.GIT_COMMIT_DELAY_MS, 15_000),
+    },
+  };
+}

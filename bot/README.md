@@ -1,0 +1,175 @@
+# 災難公關卡包 Discord 機器人
+
+讓小型 Discord 伺服器的成員一起維護《災難公關》的自訂卡包：用 slash 指令新增、修改、刪除題目和答案，隨時匯出貼到遊戲裡。
+
+卡包的解析、驗證、重複判斷與輸出，都和網頁版編輯器共用同一套核心邏輯（`../js/cardpack.js`、`../js/settings.js`），兩邊產生的卡包格式完全相同。
+
+## 功能
+
+| 功能 | 指令 |
+| --- | --- |
+| 列出所有卡包 | `/pack list` |
+| 新增卡包 | `/pack create` |
+| 修改卡包名稱 | `/pack rename` |
+| 刪除卡包（需確認，並在頻道附上備份檔） | `/pack delete` |
+| 匯出卡包（附件＋可直接複製的文字） | `/pack export` |
+| 匯入卡包 JSON 或遊戲設定檔 `settings.json` | `/pack import` |
+| 合併卡包（剔除重複） | `/pack merge` |
+| 查看卡包資訊與檢查結果 | `/pack info` |
+| 查看修改紀錄（誰改了什麼） | `/pack history` |
+| 新增／列出／修改／刪除答案 | `/answer add` `list` `edit` `remove` |
+| 新增／列出／修改／刪除題目 | `/question add` `list` `edit` `remove` |
+| 伺服器設定 | `/config …`（需要「管理伺服器」權限） |
+
+- **題目格式**：用 `___`（3 個以上的底線）表示填答處，例如 `今天的___要感謝___。`、`___是誰的錯？`。規則與網頁版編輯器相同。
+- **一次新增多個**：`/answer add`、`/question add` 不填 `text` 時會開啟對話框，可以一次貼上多行，每行一個。
+- **編號**：每個答案和題目在卡包內有固定編號（`A12`、`Q3`），刪除其他項目時不會改變，多人同時編輯也不會改錯。`edit`、`remove` 的選項可以輸入文字搜尋，從清單中選擇。`remove` 可以一次刪除多個，例如 `A3, A5, 7-9`。
+- **重複**：新增時會略過卡包中已有的答案或題目（忽略前後空白）；修改時不能改成與其他項目重複。
+- **修改結果公開顯示**在頻道中，方便大家知道誰改了什麼；查詢、匯出、確認視窗只有操作者看得到（`/pack export` 可選擇公開）。
+- 卡包內容中的 `@everyone`、`@身分組` 等文字不會觸發提及。
+
+### 單一卡包或多個卡包
+
+由各伺服器的管理員用 `/config multi-pack` 決定，預設為**單一卡包**：
+
+- **單一卡包**：伺服器只有一個卡包，所有指令都不用選卡包。第一次新增題目或答案時會自動建立「伺服器卡包」，也可以先用 `/pack import` 匯入現有卡包。
+- **多個卡包**：可以建立多個卡包，指令中用 `pack` 選項選擇（有自動完成）。用 `/config default-pack` 設定預設卡包後，未指定時會使用預設卡包。
+- 從多個切回單一時，必須先用 `/pack merge` 或 `/pack delete` 整理到只剩一個卡包。
+
+### 權限
+
+- 預設所有成員都可以修改卡包。管理員可用 `/config editor-role` 限制只有某個身分組（與有「管理伺服器」權限的成員）可以修改；不選身分組即恢復開放。
+- 沒有編輯權限的成員仍可以列出、查看、匯出卡包。
+- `/config` 預設只有「管理伺服器」權限的成員看得到；伺服器也可以在「伺服器設定 → 整合」中調整各指令的使用權限。
+
+## 安裝
+
+需要 **Node.js 24 以上**（使用內建的 `node:sqlite`，不需要安裝或架設資料庫伺服器）。使用 Git 同步時，主機上需要安裝 `git`。
+
+1. 在 [Discord Developer Portal](https://discord.com/developers/applications) 建立應用程式，到「Bot」頁面取得 token。不需要開啟任何 Privileged Gateway Intents。
+2. 在「OAuth2 → URL Generator」勾選 `bot` 與 `applications.commands`，Bot 權限勾選 `Send Messages`、`Embed Links`、`Attach Files`，用產生的網址把機器人加入伺服器。
+3. 安裝與設定：
+
+   ```sh
+   git clone <本專案> && cd <本專案>/bot   # 機器人會讀取上一層的 js/ 核心邏輯，請保留整個專案
+   npm install
+   cp .env.example .env                   # 填入 DISCORD_TOKEN
+   npm start
+   ```
+
+   啟動時會自動註冊 slash 指令。全域指令第一次可能需要幾分鐘才會出現；測試時可設定 `DISCORD_GUILD_ID`，只註冊到該伺服器並立即生效。
+
+長期執行可以用 systemd、pm2 或 Docker 等方式管理，停止時請送出 `SIGINT`／`SIGTERM`，機器人會先完成 Git 提交再結束。
+
+### 使用 Docker
+
+每次 `main` 分支更新或推送 `v*` 標籤時，GitHub Actions 會建置映像檔（`linux/amd64`、`linux/arm64`）並發布到 GHCR：
+
+```sh
+docker run -d --name disasterpr-bot --restart unless-stopped \
+  --env-file .env \
+  -v disasterpr-bot-data:/app/bot/data \
+  ghcr.io/felix920506/disasterpr-discord-bot:latest
+```
+
+或使用 Docker Compose：
+
+```yaml
+services:
+  bot:
+    image: ghcr.io/felix920506/disasterpr-discord-bot:latest
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - data:/app/bot/data
+volumes:
+  data:
+```
+
+- 設定用環境變數或 `--env-file` 傳入（內容同 `.env.example`）。
+- `/app/bot/data`（資料庫與 JSON 備份）一定要掛載 volume，否則重建容器時資料會遺失。若改用主機目錄掛載，該目錄必須讓容器內的 `node` 使用者（UID 1000）可以寫入。
+- 還原備份：先停止機器人（`docker stop disasterpr-bot`），再用相同的 volume 執行
+  `docker run --rm --env-file .env -v disasterpr-bot-data:/app/bot/data ghcr.io/felix920506/disasterpr-discord-bot:latest npm run restore -- --force`。
+- Git 同步建議使用 HTTPS token 網址；使用 SSH 時需要把金鑰與 `known_hosts` 掛載到 `/home/node/.ssh`。
+- 可用標籤：`latest`（main 分支）、`sha-<提交>`，以及推送 `v1.2.3` 標籤時的 `1.2.3`、`1.2`。
+- 自行建置：在專案根目錄執行 `docker build -f bot/Dockerfile -t disasterpr-discord-bot .`。
+
+## 資料與備份
+
+```
+bot/data/
+├── bot.db                                   SQLite 資料庫（主要資料）
+└── backup/                                  JSON 備份（啟用 Git 時就是 Git 倉庫）
+    ├── README.md
+    └── guilds/<伺服器 ID>/
+        ├── guild.json                       伺服器設定與卡包清單
+        └── packs/<卡包 ID>.json             卡包，遊戲「匯入／匯出」格式
+```
+
+- 每次修改成功後，會立即把該卡包以**遊戲的匯入格式**寫到 `backup/`（先寫暫存檔再改名，不會寫到一半）。這些檔案可以直接複製內容到遊戲中匯入，也可以用網頁版編輯器開啟。
+- 備份格式預設為新版遊戲的 `\uXXXX` 格式；設定 `PACK_FILE_STYLE=raw` 可改為直接輸出文字（舊版遊戲格式，在 Git 中比較好閱讀差異）。
+- 機器人啟動時會讓備份與資料庫完全一致（重新寫出並移除已刪除卡包的檔案）。
+
+### 還原
+
+- **資料庫遺失**：直接啟動機器人。資料庫是空的而備份目錄有資料時，會自動從備份還原。
+- **資料庫損毀或想退回備份的內容**：停止機器人後執行
+
+  ```sh
+  npm run restore -- --force   # 現有資料庫會先另存為 bot.db.<時間>.bak
+  ```
+
+- 還原時會保留卡包 ID 與伺服器設定，但答案和題目的編號會從 1 重新編排（遊戲格式中沒有編號）。修改紀錄（`/pack history`）只存在資料庫中，無法從備份還原。
+
+## Git 同步（選用）
+
+設定 `GIT_REMOTE_URL` 後，`backup/` 會成為 Git 倉庫，並自動提交、推送到遠端倉庫（建議使用**私人倉庫**）：
+
+```sh
+# HTTPS（token 只需要該倉庫的 Contents 讀寫權限）
+GIT_REMOTE_URL=https://<使用者>:<token>@github.com/<帳號>/<倉庫>.git
+# 或 SSH（需在主機上設定好金鑰）
+GIT_REMOTE_URL=git@github.com:<帳號>/<倉庫>.git
+```
+
+- 修改後等待 `GIT_COMMIT_DELAY_MS`（預設 15 秒）再提交，期間的多次修改合併為一次提交；提交訊息會列出每項修改與修改者。
+- 推送失敗（例如網路問題）會在下次提交時重試；`/config show` 會顯示最後提交、推送時間與錯誤，`/config backup` 可立即同步。錯誤訊息中的 token 會被隱藏。
+- **在新主機上還原**：設定相同的 `GIT_REMOTE_URL` 後直接啟動。`backup/` 不存在時會從遠端取回，再自動還原資料庫。
+- 機器人的資料庫是唯一的資料來源，遠端倉庫只是備份。如果有人直接修改遠端倉庫，推送時會保留機器人的內容（`git merge -s ours`），遠端的修改留在歷史中但不會套用。想用遠端的內容時，請停止機器人，在 `backup/` 中 `git pull` 後執行 `npm run restore -- --force`。
+- 不想推送到遠端、只想在本機保留歷史時，設定 `GIT_ENABLED=true` 且不設定 `GIT_REMOTE_URL`。
+
+## 設定一覽
+
+所有設定都可以寫在 `bot/.env` 或設為環境變數，詳見 [`.env.example`](.env.example)。
+
+| 變數 | 說明 | 預設 |
+| --- | --- | --- |
+| `DISCORD_TOKEN` | 機器人 token（必填） | |
+| `DISCORD_GUILD_ID` | 只把指令註冊到這個伺服器 | 全域 |
+| `REGISTER_COMMANDS` | 啟動時是否註冊指令 | `true` |
+| `DATA_DIR` | 資料目錄（相對於 `bot/`） | `data` |
+| `PACK_FILE_STYLE` | 備份檔格式 `escaped`／`raw` | `escaped` |
+| `GIT_REMOTE_URL` | Git 遠端網址，設定後啟用 Git 同步 | |
+| `GIT_ENABLED` | 沒有遠端時是否啟用本機 Git | 有遠端時為 `true` |
+| `GIT_BRANCH` | 推送的分支 | `main` |
+| `GIT_AUTHOR_NAME`／`GIT_AUTHOR_EMAIL` | 提交者 | `災難公關卡包機器人` |
+| `GIT_COMMIT_DELAY_MS` | 提交前等待的毫秒數 | `15000` |
+
+## 開發
+
+```sh
+npm test   # 使用 node:test，不需要連線到 Discord
+```
+
+```
+src/index.js      進入點：初始化資料庫、備份、Git 與 Discord 連線
+src/config.js     讀取設定
+src/db.js         SQLite 結構與交易
+src/store.js      卡包資料存取（使用 js/cardpack.js 的核心邏輯）
+src/mirror.js     JSON 備份的寫出與讀取
+src/git.js        Git 提交與推送
+src/restore.js    從備份重建資料庫（npm run restore）
+src/commands.js   slash 指令定義
+src/handlers.js   指令、自動完成、按鈕、對話框的處理
+src/format.js     訊息格式與編號解析
+```

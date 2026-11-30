@@ -160,16 +160,17 @@ export function fromJSON(data) {
 
   if (Array.isArray(data)) {
     throw new CardPackError(
-      '輸入是陣列，看起來不是單一卡包的匯出內容（可能是遊戲存檔，目前版本尚未支援）',
+      '輸入是陣列，看起來不是單一卡包的匯出內容',
     );
   }
   if (data === null || typeof data !== 'object') {
     throw new CardPackError(`卡包必須是 JSON 物件，收到的是${typeName(data)}`);
   }
+  if (typeof data.deckShelfData === 'string') {
+    throw new CardPackError('這是遊戲設定檔（存檔），請使用「遊戲設定檔」功能開啟');
+  }
   if (!('answers' in data) && !('questions' in data)) {
-    throw new CardPackError(
-      '找不到 answers 或 questions 欄位，看起來不是遊戲匯出的卡包（遊戲存檔格式目前尚未支援）',
-    );
+    throw new CardPackError('找不到 answers 或 questions 欄位，看起來不是遊戲匯出的卡包');
   }
 
   const pack = {};

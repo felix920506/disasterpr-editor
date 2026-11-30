@@ -107,8 +107,8 @@ button, .button {
   white-space: nowrap;
 }
 button:hover, .button:hover { background: var(--surface-2); }
-button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
-button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+button.primary, .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+button.primary:hover, .button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 input[type="text"], input[type="search"], textarea {
@@ -360,6 +360,27 @@ select {
 @media (max-width: 640px) {
   .pick-columns { grid-template-columns: 1fr; }
   .check-list { max-height: 30vh; }
+}
+
+.dialog-section { display: flex; flex-direction: column; gap: 10px; }
+.slot-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; }
+.slot {
+  display: grid; grid-template-columns: 4.5em minmax(0, 1fr) auto auto; gap: 4px 10px; align-items: center;
+  padding: 8px 10px; border-top: 1px solid var(--border);
+}
+.slot:first-child { border-top: 0; }
+.slot-no { font-weight: 600; font-size: 0.9rem; }
+.slot .msg { grid-column: 2 / 5; margin: 0; font-size: 0.82rem; }
+.slot .msg.error { color: var(--error); }
+.slot .msg.warning { color: var(--warning); }
+.slot button { min-height: 32px; }
+.settings-warn { padding: 8px 12px; border-radius: 8px; background: var(--warning-soft); color: var(--warning); font-size: 0.9rem; }
+.settings-warn ul { margin: 0; padding-left: 1.2em; }
+.pack-sub .tag { margin-left: 0; background: var(--accent-soft); color: var(--accent); }
+@media (max-width: 640px) {
+  .slot { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .slot-no { grid-column: 1 / 4; }
+  .slot .msg { grid-column: 1 / 4; }
 }
 
 /* ---------- 提示 ---------- */

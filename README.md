@@ -17,7 +17,7 @@
 | 新版輸出（非 ASCII 字元轉為 `\uXXXX`） | ✅ 支援（預設） |
 | 舊版輸出（直接輸出 Unicode 字元） | ✅ 支援 |
 | 圖片卡包 | ⏳ 尚未支援（匯入時會原樣保留圖片內容，但無法編輯） |
-| 遊戲存檔格式（可含多個卡包） | ⏳ 尚未支援 |
+| 遊戲設定檔 `settings.json`（文字卡包欄位） | ✅ 支援 |
 
 匯入時新舊兩種格式都可以讀取，並會顯示偵測到的格式；匯出時可選擇新版或舊版，選擇會記在瀏覽器中。
 
@@ -42,9 +42,21 @@
    - **從其他卡包匯入**：選擇來源卡包，勾選要加入目前卡包的題目或答案（可全選、搜尋）；目前卡包已有的項目會標示「已存在」並略過。
 4. 按「匯出此卡包」，選擇格式後複製到剪貼簿，再到遊戲中匯入。
 
+### 遊戲設定檔
+
+按頂端的「遊戲設定檔」開啟遊戲的 `settings.json`（也可以在「匯入卡包」中開啟或拖放，會自動辨識）。
+
+- 設定檔中有內容的文字卡包欄位會加入「我的卡包」；列表中已有完全相同的卡包時會直接沿用。列表上會標示「設定檔欄位 N」。
+- 在設定檔對話框中，為每個欄位選擇要放入的卡包（或設為空欄位），並勾選「啟用」決定遊戲中要使用哪些欄位（對應 `selectedCustomDeckIndices`）。
+- 編輯卡包後，按「下載設定檔」取得新的設定檔，關閉遊戲並備份後替換原檔。
+- 只會改寫 `deckShelfData` 與 `selectedCustomDeckIndices`，其他遊戲設定逐字元保留；未修改時下載的檔案與原檔完全相同。
+- 輸出格式預設沿用原檔（新版 `\uXXXX` 或舊版原始字元），可切換。
+- 欄位數量維持原檔的數量；圖片卡包欄位（`imageDeckShelfData`）原樣保留。
+- 若欄位對應的卡包已從列表刪除，下載時該欄位保留設定檔原本的內容。
+
 ### 儲存
 
-所有卡包會自動儲存在瀏覽器的 Local Storage（鍵名 `disasterpr-editor:library`），重新整理或關閉頁面都不會遺失，左側列表下方會顯示儲存狀態。
+所有卡包會自動儲存在瀏覽器的 Local Storage（鍵名 `disasterpr-editor:library`，開啟中的設定檔為 `disasterpr-editor:settings`），重新整理或關閉頁面都不會遺失，左側列表下方會顯示儲存狀態。
 
 - 資料只存在目前這個瀏覽器，不會上傳；清除瀏覽器資料、換瀏覽器或裝置就看不到，重要的卡包請匯出備份。
 - 同時開多個分頁時，任一分頁的修改會同步到其他分頁。
@@ -58,6 +70,7 @@ index.html          頁面
 css/style.css       樣式（支援深色模式）
 js/cardpack.js      核心業務邏輯：單一卡包的解析、驗證、輸出（不依賴 DOM）
 js/library.js       多卡包管理與儲存（不依賴 DOM，儲存空間可替換）
+js/settings.js      遊戲設定檔的解析與輸出（不依賴 DOM）
 js/app.js           編輯器介面
 tests/              核心邏輯的單元測試（node:test）
 ```
@@ -110,6 +123,19 @@ saveLibrary(localStorage, lib);       // 空間不足時丟出 CardPackError
 ```
 
 主要 API：`createLibrary`、`addPack`、`getEntry`、`getActiveEntry`、`setActive`、`removeEntry`、`insertEntry`、`duplicateEntry`、`mergeEntries`、`touchEntry`、`serializeLibrary`、`parseLibrary`、`loadLibrary`、`saveLibrary`。讀取時損毀的單一卡包會被略過並回報數量。
+
+## 設定檔模組 `js/settings.js`
+
+```js
+import { parseSettings, buildSettings, pageToPack, packToPage } from './js/settings.js';
+
+const doc = parseSettings(settingsText);          // { pages, selected, inputStyle, … }
+const pages = [...doc.pages];
+pages[2] = packToPage(myPack);                      // 將卡包放入第 3 個欄位
+const text = buildSettings(doc, { pages, selected: [0, 2] }); // 其他設定逐字元保留
+```
+
+主要 API：`parseSettings`、`buildSettings`、`pageToPack`、`packToPage`、`isEmptyPage`、`emptyPage`、`linkSettingsToLibrary`（將設定檔卡包加入卡包庫）、`resolveSlots`（依欄位對應產生輸出內容）、`scanTopLevelMembers`、`unescapeNonAscii`。
 
 未知欄位（包含圖片卡包內容）會原樣保留，匯出時接在已知欄位之後，因此「匯入 → 不修改 → 匯出」會得到與原文完全相同的內容。
 

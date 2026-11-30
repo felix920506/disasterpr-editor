@@ -43,8 +43,9 @@ test('保留未知欄位與圖片內容', () => {
 test('拒絕錯誤格式', () => {
   assert.throws(() => cp.parsePack(''), cp.CardPackError);
   assert.throws(() => cp.parsePack('{'), /JSON/);
-  assert.throws(() => cp.parsePack('[]'), /存檔/);
-  assert.throws(() => cp.parsePack('{"foo":1}'), /存檔/);
+  assert.throws(() => cp.parsePack('[]'), /陣列/);
+  assert.throws(() => cp.parsePack('{"foo":1}'), /answers/);
+  assert.throws(() => cp.parsePack('{"deckShelfData":"{}"}'), /設定檔/);
   assert.throws(() => cp.parsePack('{"answers":[1]}'), /第 1 個答案/);
   assert.throws(() => cp.parsePack('{"questions":[{"segmentA":"a"}]}'), /segmentB/);
 });

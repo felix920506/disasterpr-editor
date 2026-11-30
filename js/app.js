@@ -38,15 +38,26 @@ import {
   loadLibrary,
   saveLibrary,
 } from './library.js';
+import {
+  looksLikeSettings,
+  parseSettings,
+  buildSettings,
+  linkSettingsToLibrary,
+  resolveSlots,
+  isEmptyPage,
+} from './settings.js';
 
 const STORAGE_LEGACY_DRAFT = 'disasterpr-editor:draft';
 const STORAGE_STYLE = 'disasterpr-editor:output-style';
+const STORAGE_SETTINGS = 'disasterpr-editor:settings';
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
   library: createLibrary(),
   tab: 'questions',
+  /** 開啟中的遊戲設定檔：{ doc, fileName, slots: [{ entryId, enabled }] } */
+  settings: null,
   /** 目前編輯中的卡包 */
   get entry() {
     return ensureActiveEntry();
@@ -351,6 +362,7 @@ function renderPackList() {
       el('span', { class: 'pack-sub' },
         `${pack.questions.length} 題・${pack.answers.length} 答`,
         ...(errors ? [el('span', { class: 'pack-err', textContent: `${errors} 個錯誤` })] : []),
+        ...slotNumbersOf(entry.id).map((n) => el('span', { class: 'tag', textContent: `設定檔欄位 ${n}` })),
       ),
     );
     if (entry.id === activeId) btn.setAttribute('aria-current', 'true');
@@ -393,8 +405,11 @@ function duplicateCurrentPack() {
 function deleteCurrentPack() {
   const { entry } = state;
   const name = packDisplayName(entry.pack);
-  if (packHasContent(entry.pack) &&
-      !confirm(`確定要刪除卡包「${name}」嗎？\n（刪除後可在提示中按「復原」，建議先匯出備份）`)) return;
+  const slotNote = slotNumbersOf(entry.id).length
+    ? `\n此卡包對應設定檔欄位 ${slotNumbersOf(entry.id).join('、')}，刪除後下載設定檔時，該欄位會保留設定檔原本的內容。`
+    : '';
+  if ((packHasContent(entry.pack) || slotNote) &&
+      !confirm(`確定要刪除卡包「${name}」嗎？\n（刪除後可在提示中按「復原」，建議先匯出備份）${slotNote}`)) return;
   const removed = removeEntry(state.library, entry.id);
   const placeholder = state.library.entries.length === 0 ? ensureActiveEntry() : null;
   resetFilters();
@@ -713,6 +728,12 @@ async function pasteFromClipboard() {
 }
 
 async function readFileToTextarea(file) {
+  const text = await file.text().catch(() => null);
+  if (text !== null && isSettingsText(text)) {
+    $('dlg-import').close();
+    loadSettingsText(text, file.name);
+    return;
+  }
   try {
     $('import-text').value = await file.text();
     showError($('import-error'), null);
@@ -721,8 +742,17 @@ async function readFileToTextarea(file) {
   }
 }
 
+/** 列表中只有一個未使用過的空白卡包時移除它，避免匯入後留下多餘的空白卡包 */
+function dropPristinePlaceholder() {
+  const { entries } = state.library;
+  if (entries.length === 1 && !packHasContent(entries[0].pack) && !slotNumbersOf(entries[0].id).length) {
+    removeEntry(state.library, entries[0].id);
+  }
+}
+
 /** 匯入的卡包會新增為新的卡包，不會覆蓋現有卡包 */
 function addImported(result) {
+  dropPristinePlaceholder();
   addPack(state.library, result.pack, { importedStyle: result.inputStyle });
   return `「${packDisplayName(result.pack)}」：${result.pack.questions.length} 個題目、${result.pack.answers.length} 個答案，格式為${STYLE_NAMES[result.inputStyle]}`;
 }
@@ -734,7 +764,22 @@ function finishImport(messages) {
   notice(messages);
 }
 
+/** 若文字是遊戲設定檔則回傳 true */
+function isSettingsText(text) {
+  try {
+    return looksLikeSettings(JSON.parse(text.replace(/^\uFEFF/, '')));
+  } catch {
+    return false;
+  }
+}
+
 function confirmImport() {
+  const text = $('import-text').value;
+  if (isSettingsText(text)) {
+    $('dlg-import').close();
+    loadSettingsText(text, 'settings.json');
+    return;
+  }
   let result;
   try {
     result = parsePack($('import-text').value);
@@ -756,7 +801,13 @@ async function importFiles(files) {
   const extra = [];
   for (const file of list) {
     try {
-      const result = parsePack(await file.text());
+      const text = await file.text();
+      if (isSettingsText(text)) {
+        if ($('dlg-import').open) $('dlg-import').close();
+        loadSettingsText(text, file.name);
+        continue;
+      }
+      const result = parsePack(text);
       ok.push(addImported(result));
       extra.push(...result.notices.map((n) => `${file.name}：${n}`));
     } catch (err) {
@@ -764,6 +815,7 @@ async function importFiles(files) {
     }
   }
   if ($('dlg-import').open) $('dlg-import').close();
+  if (!ok.length && !failed.length) return;
   if (ok.length) {
     finishImport([
       `已匯入 ${ok.length} 個卡包：`,
@@ -1008,11 +1060,263 @@ function confirmPick() {
 }
 
 /* ------------------------------------------------------------------ */
+/* 遊戲設定檔                                                          */
+/* ------------------------------------------------------------------ */
+
+/** 指定卡包對應到的設定檔欄位編號（從 1 開始） */
+function slotNumbersOf(entryId) {
+  if (!state.settings) return [];
+  return state.settings.slots.flatMap((slot, i) => (slot.entryId === entryId ? [i + 1] : []));
+}
+
+function saveSettingsState() {
+  if (!storage.available) return;
+  try {
+    if (!state.settings) {
+      storage.removeItem(STORAGE_SETTINGS);
+      return;
+    }
+    const { doc, fileName, slots } = state.settings;
+    storage.setItem(STORAGE_SETTINGS, JSON.stringify({ version: 1, text: doc.text, fileName, slots }));
+  } catch (err) {
+    saveError = `無法儲存設定檔：${err.message}`;
+    setSaveStatus('error');
+  }
+}
+
+function loadSettingsState() {
+  const raw = storage.getItem(STORAGE_SETTINGS);
+  if (!raw) return null;
+  try {
+    const saved = JSON.parse(raw);
+    const doc = parseSettings(saved.text);
+    const slots = doc.pages.map((_, i) => {
+      const s = saved.slots?.[i];
+      return { entryId: typeof s?.entryId === 'string' ? s.entryId : null, enabled: Boolean(s?.enabled) };
+    });
+    return { doc, fileName: saved.fileName || 'settings.json', slots };
+  } catch {
+    return null;
+  }
+}
+
+function openSettings() {
+  showError($('settings-load-error'), null);
+  $('settings-text').value = '';
+  renderSettings();
+  if (state.settings) {
+    const style = state.settings.doc.inputStyle === InputStyle.ESCAPED ? OutputStyle.ESCAPED : OutputStyle.RAW;
+    for (const radio of document.querySelectorAll('input[name="settings-style"]')) radio.checked = radio.value === style;
+  }
+  if (!$('dlg-settings').open) $('dlg-settings').showModal();
+}
+
+/** 讀取設定檔文字，將其中的卡包加入卡包庫 */
+function loadSettingsText(text, fileName) {
+  let doc;
+  try {
+    doc = parseSettings(text);
+  } catch (err) {
+    if (!$('dlg-settings').open) openSettings();
+    showError($('settings-load-error'), err instanceof CardPackError ? err.message : `無法開啟設定檔：${err.message}`);
+    return false;
+  }
+  if (state.settings && !confirm('已經有開啟中的設定檔，要改為開啟新的設定檔嗎？\n（卡包列表中的卡包會保留）')) return false;
+
+  dropPristinePlaceholder();
+  const { slots, added, reused } = linkSettingsToLibrary(state.library, doc);
+  if (!getActiveEntry(state.library) || !getEntry(state.library, state.library.activeId)) {
+    state.library.activeId = slots.find((x) => x.entryId)?.entryId ?? null;
+  }
+  state.settings = { doc, fileName, slots };
+  saveSettingsState();
+  resetFilters();
+  renderAll();
+  saveNow();
+  const filled = doc.pages.filter((p) => !isEmptyPage(p)).length;
+  const lines = [
+    `已開啟設定檔「${fileName}」：共 ${doc.pages.length} 個文字卡包欄位，其中 ${filled} 個有內容。` +
+    (added ? `新增 ${added} 個卡包到列表` : '') +
+    (added && reused ? '，' : '') +
+    (reused ? `${reused} 個與列表中現有的卡包相同，直接沿用` : '') + '。',
+  ];
+  if (doc.imageContentCount) {
+    lines.push(`設定檔中有 ${doc.imageContentCount} 個圖片卡包，目前無法編輯，下載設定檔時會原樣保留。`);
+  }
+  notice(lines);
+  openSettings();
+  return true;
+}
+
+function unloadSettings() {
+  if (!confirm('確定要關閉設定檔嗎？卡包列表中的卡包會保留，但欄位對應會被清除。')) return;
+  state.settings = null;
+  saveSettingsState();
+  renderAll();
+  renderSettings();
+}
+
+function slotIssues(slot, index, resolved) {
+  const msgs = [];
+  if (resolved.missing.includes(index)) {
+    msgs.push({ level: 'warning', text: '對應的卡包已從列表刪除，將保留設定檔原本的內容。' });
+  }
+  if (resolved.emptyEnabled.includes(index)) {
+    msgs.push({ level: 'warning', text: '欄位是空的，即使勾選啟用也不會寫入啟用清單。' });
+  }
+  const entry = slot.entryId ? getEntry(state.library, slot.entryId) : null;
+  if (entry) {
+    const errors = validatePack(entry.pack).filter((x) => x.severity === Severity.ERROR).length;
+    if (errors) msgs.push({ level: 'error', text: `卡包有 ${errors} 個錯誤，遊戲可能無法使用。` });
+    const others = slotNumbersOf(entry.id).filter((n) => n !== index + 1);
+    if (others.length) msgs.push({ level: 'warning', text: `與欄位 ${others.join('、')} 使用同一個卡包。` });
+  }
+  return msgs;
+}
+
+function renderSettings() {
+  const loaded = Boolean(state.settings);
+  $('settings-empty').hidden = loaded;
+  $('settings-loaded').hidden = !loaded;
+  if (!loaded) return;
+
+  const { doc, fileName, slots } = state.settings;
+  const resolved = resolveSlots(state.library, doc, slots);
+  $('settings-info').textContent =
+    `設定檔「${fileName}」：${doc.pages.length} 個文字卡包欄位。為每個欄位選擇要放入的卡包，勾選「啟用」的欄位會在遊戲中使用。` +
+    (doc.imagePageCount ? `圖片卡包（${doc.imagePageCount} 個欄位）目前無法編輯，會原樣保留。` : '');
+
+  $('slot-list').replaceChildren(...slots.map((slot, i) => {
+    const select = el('select', { 'aria-label': `欄位 ${i + 1} 的卡包`, dataset: { slot: i } });
+    select.append(el('option', { value: '', textContent: '（空欄位）' }));
+    if (resolved.missing.includes(i)) {
+      const label = doc.pages[i].label || '未命名';
+      select.append(el('option', { value: '__missing__', textContent: `（已刪除，保留原本內容：${label}）` }));
+    }
+    for (const entry of state.library.entries) {
+      select.append(el('option', {
+        value: entry.id,
+        textContent: `${packDisplayName(entry.pack)}（${entry.pack.questions.length} 題・${entry.pack.answers.length} 答）`,
+      }));
+    }
+    select.value = resolved.missing.includes(i) ? '__missing__' : (slot.entryId ?? '');
+
+    const enabled = el('input', { type: 'checkbox', checked: slot.enabled, dataset: { slotEnable: i } });
+    const edit = el('button', {
+      type: 'button',
+      textContent: '編輯',
+      disabled: !slot.entryId || resolved.missing.includes(i),
+      dataset: { slotEdit: i },
+    });
+    const issues = slotIssues(slot, i, resolved);
+    const level = issues.some((x) => x.level === 'error') ? 'error' : 'warning';
+    return el('li', { class: 'slot' },
+      el('span', { class: 'slot-no', textContent: `欄位 ${i + 1}` }),
+      select,
+      el('label', { class: 'inline-check' }, enabled, '啟用'),
+      edit,
+      el('p', { class: `msg ${level}`, hidden: issues.length === 0, textContent: issues.map((x) => x.text).join(' ') }),
+    );
+  }));
+
+  const warn = $('settings-warn');
+  const enabledCount = resolved.selected.length;
+  warn.hidden = enabledCount > 0;
+  warn.textContent = enabledCount ? '' : '目前沒有任何啟用的文字卡包欄位。';
+}
+
+function onSlotChange(e) {
+  const t = e.target;
+  if (!state.settings) return;
+  if (t.dataset.slot !== undefined) {
+    if (t.value === '__missing__') return;
+    const slot = state.settings.slots[Number(t.dataset.slot)];
+    slot.entryId = t.value || null;
+    if (slot.entryId && !slot.enabled) slot.enabled = true;
+  } else if (t.dataset.slotEnable !== undefined) {
+    state.settings.slots[Number(t.dataset.slotEnable)].enabled = t.checked;
+  } else {
+    return;
+  }
+  saveSettingsState();
+  renderSettings();
+  renderPackList();
+}
+
+function onSlotEdit(e) {
+  const btn = e.target.closest('[data-slot-edit]');
+  if (!btn || !state.settings) return;
+  const slot = state.settings.slots[Number(btn.dataset.slotEdit)];
+  if (!slot.entryId || !getEntry(state.library, slot.entryId)) return;
+  $('dlg-settings').close();
+  if (slot.entryId !== state.entry.id) switchPack(slot.entryId);
+}
+
+function settingsOutput() {
+  const { doc, slots } = state.settings;
+  const { pages, selected } = resolveSlots(state.library, doc, slots);
+  const style = document.querySelector('input[name="settings-style"]:checked')?.value;
+  return buildSettings(doc, { pages, selected, style });
+}
+
+function settingsHasErrors() {
+  const { slots } = state.settings;
+  return slots.some((slot) => {
+    const entry = slot.entryId ? getEntry(state.library, slot.entryId) : null;
+    return entry && validatePack(entry.pack).some((x) => x.severity === Severity.ERROR);
+  });
+}
+
+function confirmSettingsErrors() {
+  return !settingsHasErrors() ||
+    confirm('有卡包含有錯誤，遊戲可能無法正確讀取設定檔。仍要繼續嗎？');
+}
+
+function downloadSettings() {
+  if (!state.settings || !confirmSettingsErrors()) return;
+  let text;
+  try {
+    text = settingsOutput();
+  } catch (err) {
+    toast(`無法產生設定檔：${err.message}`);
+    return;
+  }
+  const blob = new Blob([text], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = el('a', { href: url, download: state.settings.fileName || 'settings.json' });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('已下載設定檔，請關閉遊戲後替換原本的設定檔');
+}
+
+async function copySettings() {
+  if (!state.settings || !confirmSettingsErrors()) return;
+  try {
+    await navigator.clipboard.writeText(settingsOutput());
+    toast('已複製設定檔內容');
+  } catch {
+    toast('無法複製到剪貼簿，請改用「下載設定檔」');
+  }
+}
+
+async function loadSettingsFile(file) {
+  if (!file) return;
+  try {
+    loadSettingsText(await file.text(), file.name);
+  } catch (err) {
+    showError($('settings-load-error'), `無法讀取檔案：${err.message}`);
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* 啟動                                                                */
 /* ------------------------------------------------------------------ */
 
 function init() {
   const messages = loadFromStorage();
+  state.settings = loadSettingsState();
   if (messages.length) notice(messages);
 
   $('btn-new').addEventListener('click', newPack);
@@ -1022,6 +1326,25 @@ function init() {
   $('btn-merge').addEventListener('click', openMerge);
   $('merge-list').addEventListener('change', updateMergePreview);
   $('merge-confirm').addEventListener('click', confirmMerge);
+
+  $('btn-settings').addEventListener('click', openSettings);
+  for (const id of ['settings-file', 'settings-file-2']) {
+    $(id).addEventListener('change', (e) => {
+      loadSettingsFile(e.target.files[0]);
+      e.target.value = '';
+    });
+  }
+  $('settings-load-text').addEventListener('click', () => {
+    const text = $('settings-text').value;
+    if (!text.trim()) return showError($('settings-load-error'), '請先貼上設定檔內容');
+    loadSettingsText(text, 'settings.json');
+  });
+  $('settings-text').addEventListener('input', () => showError($('settings-load-error'), null));
+  $('slot-list').addEventListener('change', onSlotChange);
+  $('slot-list').addEventListener('click', onSlotEdit);
+  $('settings-unload').addEventListener('click', unloadSettings);
+  $('settings-download').addEventListener('click', downloadSettings);
+  $('settings-copy').addEventListener('click', copySettings);
 
   $('btn-pick').addEventListener('click', openPick);
   $('pick-source').addEventListener('change', renderPickLists);
@@ -1086,6 +1409,12 @@ function init() {
 
   // 其他分頁修改了卡包庫時重新載入，避免互相覆蓋
   window.addEventListener('storage', (e) => {
+    if (e.key === STORAGE_SETTINGS) {
+      state.settings = loadSettingsState();
+      renderPackList();
+      if ($('dlg-settings').open) renderSettings();
+      return;
+    }
     if (e.key !== DEFAULT_LIBRARY_KEY || e.newValue === null) return;
     clearTimeout(saveTimer);
     try {

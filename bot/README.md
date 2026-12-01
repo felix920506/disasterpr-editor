@@ -19,7 +19,7 @@
 | 查看修改紀錄（誰改了什麼） | `/pack history` |
 | 新增／列出／修改／刪除答案 | `/answer add` `list` `edit` `remove` |
 | 新增／列出／修改／刪除題目 | `/question add` `list` `edit` `remove` |
-| 伺服器設定 | `/config …`（需要「管理伺服器」權限） |
+| 伺服器設定 | `/config …`（需要「管理伺服器」（Manage Server）權限） |
 
 - **題目格式**：用 `___`（3 個以上的底線）表示填答處，例如 `今天的___要感謝___。`、`___是誰的錯？`。規則與網頁版編輯器相同。
 - **一次新增多個**：`/answer add`、`/question add` 不填 `text` 時會開啟對話框，可以一次貼上多行，每行一個。
@@ -38,16 +38,23 @@
 
 ### 權限
 
-- 預設所有成員都可以修改卡包。管理員可用 `/config editor-role` 限制只有某個身分組（與有「管理伺服器」權限的成員）可以修改；不選身分組即恢復開放。
+- 預設所有成員都可以修改卡包。管理員可用 `/config editor-role` 限制只有某個身分組（與有「管理伺服器」（Manage Server）權限的成員）可以修改；不選身分組即恢復開放。
 - 沒有編輯權限的成員仍可以列出、查看、匯出卡包。
-- `/config` 預設只有「管理伺服器」權限的成員看得到；伺服器也可以在「伺服器設定 → 整合」中調整各指令的使用權限。
+- `/config` 預設只有「管理伺服器」（Manage Server）權限的成員看得到；伺服器也可以在「伺服器設定 → 整合」中調整各指令的使用權限。
 
 ## 安裝
 
 需要 **Node.js 24 以上**（使用內建的 `node:sqlite`，不需要安裝或架設資料庫伺服器）。使用 Git 同步時，主機上需要安裝 `git`。
 
 1. 在 [Discord Developer Portal](https://discord.com/developers/applications) 建立應用程式，到「Bot」頁面取得 token。不需要開啟任何 Privileged Gateway Intents。
-2. 在「OAuth2 → URL Generator」勾選 `bot` 與 `applications.commands`，Bot 權限勾選 `Send Messages`、`Embed Links`、`Attach Files`，用產生的網址把機器人加入伺服器。
+2. 在「OAuth2 → URL Generator」勾選 `bot` 與 `applications.commands`，Bot 權限勾選以下三項，再用產生的網址把機器人加入伺服器：
+
+   | 中文介面 | 英文介面 |
+   | --- | --- |
+   | 傳送訊息 | Send Messages |
+   | 嵌入連結 | Embed Links |
+   | 附加檔案 | Attach Files |
+
 3. 安裝與設定：
 
    ```sh

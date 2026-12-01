@@ -225,7 +225,9 @@ function toast(message, action) {
   }
   box.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { box.hidden = true; }, action ? 6000 : 2500);
+  // 較長的訊息顯示久一點，讓使用者讀得完
+  const duration = Math.max(action ? 6000 : 2500, message.length * 120);
+  toastTimer = setTimeout(() => { box.hidden = true; }, duration);
 }
 
 function notice(lines) {
@@ -1311,7 +1313,7 @@ function downloadSettings() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast('已下載設定檔，請關閉遊戲後替換原本的設定檔');
+  toast('已下載設定檔，請關閉遊戲後再替換原本的設定檔（遊戲執行中會覆蓋設定檔，且要重開遊戲才會讀取新檔）');
 }
 
 async function copySettings() {
@@ -1535,7 +1537,7 @@ function downloadMulti() {
   multiRun((out) => {
     downloadText(out.text, out.fileName);
     toast(out.kind === 'settings'
-      ? '已下載設定檔，請關閉遊戲後替換原本的設定檔'
+      ? '已下載設定檔，請關閉遊戲後再替換原本的設定檔（遊戲執行中會覆蓋設定檔，且要重開遊戲才會讀取新檔）'
       : `已下載「${out.fileName}」`);
   });
 }

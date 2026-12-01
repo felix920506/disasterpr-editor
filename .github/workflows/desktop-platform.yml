@@ -45,7 +45,6 @@ jobs:
           name: desktop-${{ inputs.os }}
           path: |
             dist/*.exe
-            dist/*.dmg
             dist/*.zip
             dist/*.AppImage
           if-no-files-found: error

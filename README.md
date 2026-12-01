@@ -192,6 +192,9 @@ npm run dist       # 建置目前平台的安裝檔到 dist/（也可用 dist:wi
 
 ## 部署到 GitHub Pages
 
-專案附有 `.github/workflows/pages.yml`：推送到 `main` 時會先跑測試，通過後部署網站。
+專案附有 `.github/workflows/pages.yml`：推送到 `main` 或開 PR 時只會跑測試；建立 `v*` 標籤（例如在 GitHub 網頁上發布新的 Release）時，測試通過後才部署網站。
 
-第一次使用前，到 GitHub 儲存庫的 **Settings → Pages → Build and deployment**，將 **Source** 設為 **GitHub Actions**。
+第一次使用前：
+
+1. 到 GitHub 儲存庫的 **Settings → Pages → Build and deployment**，將 **Source** 設為 **GitHub Actions**。
+2. 到 **Settings → Environments → github-pages → Deployment branches and tags**，新增標籤規則 `v*`，否則從標籤部署會被拒絕。

@@ -63,34 +63,43 @@
 
 ### 使用 Docker
 
-每次 `main` 分支更新或推送 `v*` 標籤時，GitHub Actions 會建置映像檔（`linux/amd64`、`linux/arm64`）並發布到 GHCR：
+每次 `main` 分支更新或推送 `v*` 標籤時，GitHub Actions 會建置映像檔（`linux/amd64`、`linux/arm64`）並發布到 GHCR。
 
-```sh
-docker run -d --name disasterpr-bot --restart unless-stopped \
-  --env-file .env \
-  -v disasterpr-bot-data:/app/bot/data \
-  ghcr.io/felix920506/disasterpr-discord-bot:latest
-```
-
-或使用 Docker Compose：
+建議使用 Docker Compose，並把資料目錄以 bind mount 掛載到主機上的 `./data`，方便直接備份或查看：
 
 ```yaml
+# compose.yaml（和 .env 放在同一個目錄）
 services:
   bot:
     image: ghcr.io/felix920506/disasterpr-discord-bot:latest
     restart: unless-stopped
     env_file: .env
+    # 以擁有 ./data 的主機使用者執行，請改成 `id -u`:`id -g` 的結果
+    user: "1000:1000"
     volumes:
-      - data:/app/bot/data
-volumes:
-  data:
+      - ./data:/app/bot/data
 ```
 
-- 設定用環境變數或 `--env-file` 傳入（內容同 `.env.example`）。
-- `/app/bot/data`（資料庫與 JSON 備份）一定要掛載 volume，否則重建容器時資料會遺失。若改用主機目錄掛載，該目錄必須讓容器內的 `node` 使用者（UID 1000）可以寫入。
-- 還原備份：先停止機器人（`docker stop disasterpr-bot`），再用相同的 volume 執行
-  `docker run --rm --env-file .env -v disasterpr-bot-data:/app/bot/data ghcr.io/felix920506/disasterpr-discord-bot:latest npm run restore -- --force`。
-- Git 同步建議使用 HTTPS token 網址；使用 SSH 時需要把金鑰與 `known_hosts` 掛載到 `/home/node/.ssh`。
+```sh
+mkdir -p data              # 先自行建立，否則 Docker 會以 root 身分建立，機器人將無法寫入
+cp .env.example .env       # 填入 DISCORD_TOKEN（.env.example 可從本專案的 bot/ 目錄取得）
+docker compose up -d
+docker compose logs -f
+```
+
+- 主機上的 `./data` 包含 `bot.db`（SQLite 資料庫）與 `backup/`（JSON 備份，遊戲格式）。
+- **備份**：`./data/backup/` 隨時都是最新的卡包，可以直接複製；要連同資料庫一起備份時，請先 `docker compose stop` 再複製整個 `./data`（資料庫使用 WAL 模式，執行中複製可能不完整）。
+- **還原**：把備份放回 `./data/backup/` 後執行
+
+  ```sh
+  docker compose stop bot
+  docker compose run --rm bot node src/restore.js --force
+  docker compose start bot
+  ```
+
+- **更新**：`docker compose pull && docker compose up -d`。
+- 不使用 Compose 時：`docker run -d --name disasterpr-bot --restart unless-stopped --env-file .env --user "$(id -u):$(id -g)" -v "$PWD/data:/app/bot/data" ghcr.io/felix920506/disasterpr-discord-bot:latest`。
+- Git 同步建議使用 HTTPS token 網址。使用 SSH 時，需要把金鑰與 `known_hosts` 掛載到容器中，並以 `GIT_SSH_COMMAND` 環境變數指定（例如 `ssh -i /ssh/id_ed25519 -o UserKnownHostsFile=/ssh/known_hosts`），因為以 `user:` 指定的使用者在容器中沒有家目錄。
 - 可用標籤：`latest`（main 分支）、`sha-<提交>`，以及推送 `v1.2.3` 標籤時的 `1.2.3`、`1.2`。
 - 自行建置：在專案根目錄執行 `docker build -f bot/Dockerfile -t disasterpr-discord-bot .`。
 

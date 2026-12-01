@@ -83,6 +83,9 @@ services:
     env_file: .env
     # 以擁有 ./data 的主機使用者執行，請改成 `id -u`:`id -g` 的結果
     user: "1000:1000"
+    # 使用 Docker 預設的 bridge 網路，不另外為每個 Compose 專案建立網路
+    # （機器人只需要連線到 Discord 與 Git 遠端，不需要和其他容器通訊）
+    network_mode: bridge
     volumes:
       - ./data:/app/bot/data
 ```

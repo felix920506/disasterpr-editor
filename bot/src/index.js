@@ -1,13 +1,20 @@
 /**
  * 災難公關卡包 Discord 機器人進入點。
+ *
+ *   node src/index.js                 啟動機器人
+ *   node src/index.js restore [--force] 從 JSON 備份重建資料庫（同 npm run restore）
+ *
+ * 單一執行檔（disasterpr-bot.exe）也使用同樣的參數。
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { Client, Events, GatewayIntentBits } from 'discord.js';
-import { checkDataDirWritable, loadConfig, loadEnvFile } from './config.js';
+import { BOT_ROOT, IS_EXECUTABLE, checkDataDirWritable, loadConfig, loadEnvFile } from './config.js';
 import { openDatabase } from './db.js';
 import { GitSync, redact } from './git.js';
 import { createInteractionHandler } from './handlers.js';
 import { JsonMirror } from './mirror.js';
-import { restoreFromBackup } from './restore.js';
+import { restoreFromBackup, runRestore } from './restore.js';
 import { PackStore } from './store.js';
 import { commandData } from './commands.js';
 
@@ -19,10 +26,22 @@ const logger = {
 };
 
 async function main() {
+  if (process.argv[2] === 'restore') {
+    await runRestore();
+    return;
+  }
+
   loadEnvFile();
   const config = loadConfig();
   if (!config.token) {
-    console.error('請在 bot/.env 或環境變數中設定 DISCORD_TOKEN（可參考 .env.example）');
+    const envFile = path.join(BOT_ROOT, '.env');
+    const example = path.join(BOT_ROOT, '.env.example');
+    if (!fs.existsSync(envFile) && fs.existsSync(example)) {
+      fs.copyFileSync(example, envFile);
+      console.error(`已建立設定檔 ${envFile}，請用文字編輯器（例如記事本）開啟並填入 DISCORD_TOKEN 後重新啟動。`);
+    } else {
+      console.error(`請在 ${envFile} 或環境變數中設定 DISCORD_TOKEN（可參考 .env.example）`);
+    }
     process.exitCode = 1;
     return;
   }
@@ -105,11 +124,28 @@ async function main() {
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
+  // Windows：關閉主控台視窗
+  process.on('SIGHUP', () => shutdown('SIGHUP'));
 
   await client.login(config.token);
 }
 
-main().catch((err) => {
-  logger.error(err.code === 'DATA_DIR_NOT_WRITABLE' ? err.message : err);
-  process.exitCode = 1;
-});
+/** 在 Windows 上直接點兩下執行檔時，發生錯誤後先暫停，避免視窗立刻關閉而看不到訊息 */
+function pauseBeforeExit() {
+  if (!IS_EXECUTABLE || process.platform !== 'win32' || !process.stdin.isTTY) return Promise.resolve();
+  return new Promise((resolve) => {
+    process.stdout.write('\n按 Enter 鍵結束…');
+    process.stdin.resume();
+    process.stdin.once('data', () => {
+      process.stdin.pause();
+      resolve();
+    });
+  });
+}
+
+main()
+  .catch((err) => {
+    logger.error(err.code === 'DATA_DIR_NOT_WRITABLE' ? err.message : err);
+    process.exitCode = 1;
+  })
+  .then(() => (process.exitCode ? pauseBeforeExit() : undefined));

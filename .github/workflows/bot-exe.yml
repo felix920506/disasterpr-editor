@@ -1,0 +1,96 @@
+name: 建置 Discord 機器人 Windows 執行檔
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    paths:
+      - bot/**
+      - js/cardpack.js
+      - js/settings.js
+      - js/library.js
+      - .github/workflows/bot-exe.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: bot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: bot/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:exe
+
+      - name: 測試執行檔
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $test = Join-Path $env:RUNNER_TEMP 'exetest'
+          Copy-Item dist/disasterpr-bot-windows-x64 $test -Recurse
+          $exe = Join-Path $test 'disasterpr-bot.exe'
+
+          # 沒有設定 token：應自動建立 .env
+          $out = & $exe 2>&1 | Out-String
+          Write-Output $out
+          if (-not (Test-Path (Join-Path $test '.env'))) { throw '沒有自動建立 .env' }
+
+          # 無效的 token：應完成資料庫、備份與 Git 初始化，到登入步驟才失敗
+          $env:DISCORD_TOKEN = 'invalid.token.value'
+          $env:GIT_ENABLED = 'true'
+          $out = & $exe 2>&1 | Out-String
+          Write-Output $out
+          if ($out -notmatch 'TokenInvalid') { throw '沒有到達登入步驟' }
+          foreach ($p in 'data/bot.db', 'data/backup/README.md', 'data/backup/.git') {
+            if (-not (Test-Path (Join-Path $test $p))) { throw "找不到 $p" }
+          }
+
+          # restore 子指令
+          $out = & $exe restore 2>&1 | Out-String
+          Write-Output $out
+          if ($out -notmatch '備份目錄中沒有資料') { throw 'restore 子指令沒有執行' }
+          # 上面的指令預期以錯誤結束，避免 $LASTEXITCODE 讓這個步驟失敗
+          exit 0
+
+      - name: 壓縮
+        shell: pwsh
+        run: Compress-Archive -Path dist/disasterpr-bot-windows-x64 -DestinationPath dist/disasterpr-bot-windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: disasterpr-bot-windows-x64
+          path: bot/dist/disasterpr-bot-windows-x64.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: disasterpr-bot-windows-x64
+          path: artifacts
+      # 桌面版的 workflow 也會在同一個標籤建立 Release，兩者誰先執行都可以
+      - name: 上傳到 GitHub Release
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes || true
+          fi
+          gh release upload "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

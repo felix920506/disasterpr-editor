@@ -5,7 +5,6 @@
   "private": true,
   "type": "module",
   "description": "災難公關卡包編輯器",
-  "author": "felix920506 <felix920506@users.noreply.github.com>",
   "main": "desktop/main.js",
   "scripts": {
     "test": "node --test tests/*.test.js",
@@ -47,8 +46,7 @@
       "category": "public.app-category.utilities"
     },
     "linux": {
-      "target": ["AppImage", "deb"],
-      "maintainer": "felix920506 <felix920506@users.noreply.github.com>",
+      "target": ["AppImage"],
       "category": "Utility"
     }
   }

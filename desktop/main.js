@@ -111,7 +111,7 @@ async function confirmOverwrite(win, file, expectedMtimeMs) {
   if (changed) {
     lines.push('⚠️ 這個檔案在編輯器讀取之後被修改過（可能是遊戲寫入的）。儲存會蓋掉那些變更；若要保留，請取消並先「重新讀取」。', '');
   }
-  lines.push('請先關閉遊戲，否則遊戲結束時可能會把設定檔改回去。');
+  lines.push('請先關閉遊戲：遊戲執行中會覆蓋設定檔，而且不會重新讀取，儲存後要重開遊戲才會生效。');
   if (mtime !== null) lines.push(`原本的檔案會先備份到：${backupDir()}`);
   const { response } = await dialog.showMessageBox(win, {
     type: changed ? 'warning' : 'question',

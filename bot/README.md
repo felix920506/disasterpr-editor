@@ -68,6 +68,20 @@
 
 長期執行可以用 systemd、pm2 或 Docker 等方式管理，停止時請送出 `SIGINT`／`SIGTERM`，機器人會先完成 Git 提交再結束。
 
+### Windows 執行檔
+
+不想安裝 Node.js 的 Windows 使用者，可以到 [Releases](https://github.com/felix920506/disasterpr-editor/releases) 下載 `disasterpr-bot-windows-x64.zip`（不需要另外安裝 Node.js）：
+
+1. 解壓縮到任意資料夾。
+2. 點兩下 `disasterpr-bot.exe`，第一次執行會在旁邊建立 `.env`；用記事本開啟並填入 `DISCORD_TOKEN` 後存檔。
+3. 再點兩下 `disasterpr-bot.exe` 啟動。視窗開著時機器人才會運作；按 Ctrl+C 停止。
+
+- 資料存放在執行檔旁的 `data` 資料夾。更新版本時只要用新的 `disasterpr-bot.exe` 取代舊的，`data` 與 `.env` 請保留。
+- 執行檔沒有數位簽章，第一次啟動時 Windows SmartScreen 可能顯示「Windows 已保護您的電腦」，請按「其他資訊」→「仍要執行」。
+- 還原備份：`disasterpr-bot.exe restore --force`。
+- 使用 Git 同步時需要先安裝 [Git for Windows](https://git-scm.com/download/win)。
+- 壓縮檔中的 `README.txt` 有完整的使用步驟，`THIRD_PARTY_NOTICES.txt` 為內含的 Node.js 與套件的授權條款。
+
 ### 使用 Docker
 
 每次 `main` 分支更新或推送 `v*` 標籤時，GitHub Actions 會建置映像檔（`linux/amd64`、`linux/arm64`）並發布到 GHCR。
@@ -140,6 +154,8 @@ bot/data/
   npm run restore -- --force   # 現有資料庫會先另存為 bot.db.<時間>.bak
   ```
 
+  使用 Windows 執行檔時為 `disasterpr-bot.exe restore --force`。
+
 - 還原時會保留卡包 ID 與伺服器設定，但答案和題目的編號會從 1 重新編排（遊戲格式中沒有編號）。修改紀錄（`/pack history`）只存在資料庫中，無法從備份還原。
 
 ## Git 同步（選用）
@@ -179,8 +195,11 @@ GIT_REMOTE_URL=git@github.com:<帳號>/<倉庫>.git
 ## 開發
 
 ```sh
-npm test   # 使用 node:test，不需要連線到 Discord
+npm test            # 使用 node:test，不需要連線到 Discord
+npm run build:exe   # 建置目前作業系統的單一執行檔到 dist/
 ```
+
+`build:exe` 用 esbuild 把機器人打包成單一檔案，再以 [Node.js Single Executable Applications](https://nodejs.org/api/single-executable-applications.html) 注入目前使用的 `node` 執行檔。執行檔只能在建置時的作業系統與 CPU 架構上執行；Windows 版由 GitHub Actions（`.github/workflows/bot-exe.yml`）在 Windows 上建置與測試，推送 `v*` 標籤時上傳到 Release。
 
 ```
 src/index.js      進入點：初始化資料庫、備份、Git 與 Discord 連線
@@ -193,4 +212,6 @@ src/restore.js    從備份重建資料庫（npm run restore）
 src/commands.js   slash 指令定義
 src/handlers.js   指令、自動完成、按鈕、對話框的處理
 src/format.js     訊息格式與編號解析
+scripts/build-exe.mjs  建置單一執行檔
+packaging/README.txt   執行檔壓縮檔中的使用說明
 ```

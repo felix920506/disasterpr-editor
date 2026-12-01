@@ -49,7 +49,10 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      # Discord 機器人的 workflow 也會在同一個標籤建立 Release，已存在時改為上傳檔案
       - name: 建立 GitHub Release
-        run: gh release create "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes ||
+            gh release upload "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --clobber
         env:
           GH_TOKEN: ${{ github.token }}

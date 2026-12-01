@@ -3,12 +3,22 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { isSea } from 'node:sea';
 import { fileURLToPath } from 'node:url';
 import { OutputStyle } from '../../js/cardpack.js';
 
-export const BOT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+/** 是否以單一執行檔（例如 Windows 的 disasterpr-bot.exe）執行 */
+export const IS_EXECUTABLE = isSea();
 
-/** 讀取 bot/.env（若存在）。已設定的環境變數優先。 */
+/**
+ * 機器人的根目錄：.env 與資料目錄（data）的預設位置。
+ * 以執行檔執行時為執行檔所在的資料夾，否則為 bot/ 目錄。
+ */
+export const BOT_ROOT = IS_EXECUTABLE
+  ? path.dirname(process.execPath)
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** 讀取 .env（若存在）。已設定的環境變數優先。 */
 export function loadEnvFile(file = path.join(BOT_ROOT, '.env')) {
   try {
     process.loadEnvFile(file);

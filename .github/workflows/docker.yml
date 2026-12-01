@@ -9,6 +9,8 @@ on:
       - js/cardpack.js
       - js/settings.js
       - js/library.js
+      - js/update.js
+      - scripts/build-version.mjs
       - .dockerignore
       - .github/workflows/docker.yml
   pull_request:
@@ -17,6 +19,8 @@ on:
       - js/cardpack.js
       - js/settings.js
       - js/library.js
+      - js/update.js
+      - scripts/build-version.mjs
       - .dockerignore
       - .github/workflows/docker.yml
   workflow_dispatch:
@@ -37,6 +41,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # 版本號在建置時填入：推送 v* 標籤時為標籤的版本號，其他建置（latest-dev、PR）為開發版本 0.0.0-dev-<commit>
+      - name: 決定版本號
+        id: version
+        run: |
+          version=$(node scripts/build-version.mjs)
+          echo "版本號：$version"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+        env:
+          # PR 使用 PR 分支最新的 commit，而不是 GitHub 產生的合併 commit
+          BUILD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: docker/setup-qemu-action@v3
 
@@ -77,6 +92,8 @@ jobs:
           file: bot/Dockerfile
           load: true
           tags: disasterpr-discord-bot:test
+          build-args: |
+            BOT_VERSION=${{ steps.version.outputs.value }}
           cache-from: type=gha
 
       # 模擬 Docker 以 root 身分建立的 bind mount 目錄：機器人應能修正擁有者並開啟資料庫，
@@ -108,6 +125,8 @@ jobs:
           context: .
           file: bot/Dockerfile
           platforms: linux/amd64,linux/arm64
+          build-args: |
+            BOT_VERSION=${{ steps.version.outputs.value }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

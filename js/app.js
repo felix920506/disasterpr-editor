@@ -53,6 +53,8 @@ const STORAGE_LEGACY_DRAFT = 'disasterpr-editor:draft';
 const STORAGE_STYLE = 'disasterpr-editor:output-style';
 const STORAGE_SETTINGS = 'disasterpr-editor:settings';
 const STORAGE_DESKTOP_HINT = 'disasterpr-editor:desktop-hint-dismissed';
+const STORAGE_UPDATE_AUTO = 'disasterpr-editor:update-auto-check';
+const STORAGE_UPDATE_SKIP = 'disasterpr-editor:update-skipped-version';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1750,10 +1752,119 @@ function initDesktopHint() {
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* 桌面版：檢查更新                                                    */
+/* ------------------------------------------------------------------ */
+
+/** 預設啟動時自動檢查，使用者可以在「檢查更新」對話框中關閉 */
+function updateAutoCheck() {
+  return storage.getItem(STORAGE_UPDATE_AUTO) !== 'off';
+}
+
+function releaseLink(result, text = '下載新版本') {
+  return el('a', { href: result.url, target: '_blank', rel: 'noopener', textContent: text });
+}
+
+function showUpdateNotice(result) {
+  $('update-notice-text').replaceChildren(
+    `有新版本 ${result.latest} 可以下載（目前為 ${result.current}）。`, releaseLink(result));
+  $('update-notice').hidden = false;
+  $('update-notice').dataset.version = result.latest;
+}
+
+/** 啟動時檢查；有新版本且沒有被略過時顯示通知，失敗時不打擾使用者 */
+async function autoCheckUpdate() {
+  if (!updateAutoCheck()) return;
+  let result;
+  try {
+    result = await desktop.checkUpdate();
+  } catch {
+    return;
+  }
+  if (result?.status === 'available' && storage.getItem(STORAGE_UPDATE_SKIP) !== result.latest) {
+    showUpdateNotice(result);
+  }
+}
+
+async function manualCheckUpdate() {
+  const status = $('update-status');
+  const btn = $('update-check');
+  status.replaceChildren('正在檢查…');
+  btn.disabled = true;
+  let result;
+  try {
+    result = await desktop.checkUpdate();
+  } catch (err) {
+    result = { status: 'error', message: cleanIpcError(err) };
+  } finally {
+    btn.disabled = false;
+  }
+  const current = result.current ? `目前版本：${result.current}。` : '';
+  switch (result.status) {
+    case 'available':
+      status.replaceChildren(`${current}有新版本 ${result.latest}！`, releaseLink(result));
+      // 使用者主動檢查時，即使之前略過這個版本也再次顯示
+      storage.removeItem(STORAGE_UPDATE_SKIP);
+      showUpdateNotice(result);
+      break;
+    case 'latest':
+      status.replaceChildren(`${current}已經是最新版本。`);
+      break;
+    case 'dev':
+      status.replaceChildren(`${current}開發版本不檢查更新，正式版本請到「所有版本」下載。`);
+      break;
+    default:
+      status.replaceChildren(`${current}無法檢查更新：${result.message ?? '未知的錯誤'}`);
+  }
+}
+
+/** 每次啟動時提示正在使用開發版本（不是從 v* 標籤建置的版本） */
+async function showDevNotice() {
+  let build;
+  try {
+    build = (await desktop.info()).build;
+  } catch {
+    return;
+  }
+  if (!build?.dev) return;
+  const commit = build.commit
+    ? ['（commit ', el('a', { href: build.commitUrl, target: '_blank', rel: 'noopener', textContent: build.commit }), '）']
+    : [];
+  $('dev-notice-text').replaceChildren(
+    '你正在使用開發版本', ...commit, '，可能不穩定。正式版本請到 ',
+    el('a', { href: 'https://github.com/felix920506/disasterpr-editor/releases/latest', target: '_blank', rel: 'noopener', textContent: 'GitHub Releases' }),
+    ' 下載。');
+  $('dev-notice').hidden = false;
+}
+
+function initUpdate() {
+  $('btn-update').hidden = false;
+  $('btn-update').addEventListener('click', () => {
+    $('update-auto').checked = updateAutoCheck();
+    $('dlg-update').showModal();
+    manualCheckUpdate();
+  });
+  $('update-check').addEventListener('click', manualCheckUpdate);
+  $('update-auto').addEventListener('change', (e) => {
+    if (e.target.checked) storage.removeItem(STORAGE_UPDATE_AUTO);
+    else storage.trySet(STORAGE_UPDATE_AUTO, 'off');
+  });
+  $('dev-notice-close').addEventListener('click', () => { $('dev-notice').hidden = true; });
+  showDevNotice();
+  $('update-notice-close').addEventListener('click', () => { $('update-notice').hidden = true; });
+  $('update-notice-skip').addEventListener('click', () => {
+    storage.trySet(STORAGE_UPDATE_SKIP, $('update-notice').dataset.version ?? '');
+    $('update-notice').hidden = true;
+    toast('有更新的版本時會再通知你');
+  });
+  autoCheckUpdate();
+}
+
 function initDesktop() {
   initDesktopHint();
   if (!desktop) return;
   document.documentElement.dataset.desktop = 'true';
+  initUpdate();
   $('desktop-find').addEventListener('click', desktopFind);
   $('desktop-choose').addEventListener('click', () => desktopLoad(() => desktop.chooseSettings()));
   $('desktop-revoke').addEventListener('click', async () => {

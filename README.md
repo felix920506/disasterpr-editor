@@ -9,6 +9,8 @@
 > [!IMPORTANT]
 > 本專案為第三方製作，和遊戲作者、發行商無任何關係
 
+本專案不收集任何遙測資料，卡包只儲存在你自己的裝置上。網頁版、桌面版與 Discord 機器人如何處理資料，請見[隱私權政策](PRIVACY.md)。
+
 ## 目前支援範圍
 
 | 項目 | 狀態 |
@@ -92,6 +94,8 @@
 - 從電腦讀取的設定檔會記住來源路徑，可在對話框中「重新讀取」（例如在遊戲中改過設定後）或「在資料夾中顯示」。
 - 主程序只允許介面讀取「搜尋到的」或「使用者在系統對話框中親自選擇的」檔案。
 
+**檢查更新**：桌面版啟動時會向 GitHub 查詢最新的 Release（`js/update.js`），有新版本且已上傳這個平台的安裝檔時，在頁面上方顯示通知與下載連結；不會自動下載或安裝。可以「略過這個版本」，或在「檢查更新」對話框中手動檢查、關閉「啟動時自動檢查更新」（記在 Local Storage）。**版本號**：程式中不寫死版本號（`package.json` 只有 `0.0.0-dev` 佔位），由 CI 在建置時以 `scripts/build-version.mjs` 填入：推送 `v*` 標籤時為標籤的版本號（例如 `v0.1` → `0.1.0`）；其他建置為開發版本 `0.0.0-dev-<commit>`。開發版本與 `npm run desktop` 啟動時會在頁面上方提示「正在使用開發版本」，也不檢查更新。
+
 網頁版在電腦（Windows／macOS／Linux）的瀏覽器開啟時，頁面上方會顯示一則提示，連到最新的 GitHub Release 下載桌面版；按「不再顯示」後記在 Local Storage（`disasterpr-editor:desktop-hint-dismissed`）。手機與平板不會顯示。
 
 搜尋位置（`desktop/gamepaths.js`）：
@@ -129,6 +133,7 @@ Windows 與 Linux 的位置是依 Unity 的 `persistentDataPath` 慣例推得，
 - 同時開多個分頁時，任一分頁的修改會同步到其他分頁。
 - 儲存空間不足或瀏覽器禁止使用 Local Storage（例如部分隱私模式）時，會顯示警告。
 - 舊版編輯器暫存的單一卡包會在第一次開啟時自動移到卡包列表。
+- 頁尾有[隱私權政策](PRIVACY.md)的連結。
 
 ## 專案結構
 
@@ -138,13 +143,15 @@ css/style.css       樣式（支援深色模式）
 js/cardpack.js      核心業務邏輯：單一卡包的解析、驗證、輸出（不依賴 DOM）
 js/library.js       多卡包管理與儲存（不依賴 DOM，儲存空間可替換）
 js/settings.js      遊戲設定檔的解析與輸出（不依賴 DOM）
+js/update.js        版本號與從 GitHub Releases 檢查新版本（桌面版與機器人共用）
 js/app.js           編輯器介面
-desktop/main.js     桌面版主程序（app:// 協定載入網頁介面、讀取設定檔的同意、儲存確認與 IPC）
+desktop/main.js     桌面版主程序（app:// 協定載入網頁介面、讀取設定檔的同意、儲存確認、檢查更新與 IPC）
 desktop/preload.cjs 桌面版預載腳本（提供 window.desktop）
 desktop/gamepaths.js 尋找遊戲設定檔位置（不依賴 Electron）
 desktop/settingsfile.js 寫入設定檔、備份與驗證（不依賴 Electron）
 build/icon.png      桌面版圖示
 bot/                Discord 機器人（見 bot/README.md）
+scripts/build-version.mjs CI 建置時決定版本號（標籤 → 正式版本，其他 → 0.0.0-dev-<commit>）
 tests/              核心邏輯的單元測試（node:test）
 ```
 

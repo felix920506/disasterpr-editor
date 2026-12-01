@@ -82,10 +82,10 @@ function hasRole(member, roleId) {
 /**
  * @param {{store: import('./store.js').PackStore, mirror: import('./mirror.js').JsonMirror,
  *          git?: import('./git.js').GitSync|null, logger?: Console, fetch?: typeof fetch,
- *          backupStyle?: string}} ctx
+ *          backupStyle?: string, commandIds?: Map<string, string>}} ctx
  */
 export function createInteractionHandler(ctx) {
-  const { store, mirror, git = null, logger = console } = ctx;
+  const { store, mirror, git = null, logger = console, commandIds = new Map() } = ctx;
   const fetchImpl = ctx.fetch ?? globalThis.fetch;
   const pending = new Map();
 
@@ -677,6 +677,88 @@ export function createInteractionHandler(ctx) {
     },
   };
 
+  /* -------------------------------------------------------------- */
+  /* /help                                                           */
+  /* -------------------------------------------------------------- */
+
+  /** 指令的顯示方式：知道 ID 時用可點擊的指令提及，否則用程式碼格式 */
+  function cmd(full) {
+    const id = commandIds.get(full.split(' ')[0]);
+    return id ? `</${full}:${id}>` : `\`/${full}\``;
+  }
+
+  async function help(i) {
+    const s = store.getGuildSettings(i.guildId);
+    const packs = store.listPacks(i.guildId);
+    const def = s.defaultPackId ? packs.find((p) => p.id === s.defaultPackId) : null;
+    const canEdit = !s.editorRoleId || canManage(i) || hasRole(i.member, s.editorRoleId);
+    const subs = (name, list) => list.map((sub) => cmd(`${name} ${sub}`)).join(' ');
+
+    const status = [
+      `卡包模式：**${s.multiPack ? '多個卡包' : '單一卡包'}**（目前有 ${packs.length} 個卡包）`,
+      s.multiPack
+        ? (def ? `預設卡包：「${md(def.label)}」，指令未指定卡包時使用` : '未設定預設卡包，請在指令的 `pack` 選項選擇卡包')
+        : '所有指令都使用同一個卡包，不需要選擇',
+      canEdit
+        ? (s.editorRoleId ? `✅ 你可以修改卡包（限 <@&${s.editorRoleId}> 身分組）` : '✅ 所有成員都可以修改卡包')
+        : `👀 你可以查看與匯出卡包；只有 <@&${s.editorRoleId}> 身分組的成員可以修改`,
+    ];
+
+    const embed = new EmbedBuilder()
+      .setColor(COLOR)
+      .setTitle('災難公關卡包機器人：使用說明')
+      .setDescription(status.join('\n'))
+      .addFields(
+        {
+          name: '答案',
+          value: [
+            `${cmd('answer add')} 新增（不填內容時開啟對話框，可一次貼上多行，每行一個）`,
+            `${cmd('answer list')} 列出與搜尋`,
+            `${cmd('answer edit')} 修改　${cmd('answer remove')} 刪除（可一次刪除多個，如 \`A3, A5, 7-9\`）`,
+            '對訊息按右鍵（手機版長按）→「應用程式」→「新增為答案」：把訊息文字直接加入卡包',
+          ].join('\n'),
+        },
+        {
+          name: '題目',
+          value: [
+            `${subs('question', ['add', 'list', 'edit', 'remove'])}`,
+            '用 `___`（三個底線）表示填答處，每題 1～2 個，例如 `今天的___要感謝___。`',
+          ].join('\n'),
+        },
+        {
+          name: '卡包',
+          value: [
+            `${cmd('pack list')} 列出所有卡包　${cmd('pack info')} 資訊與檢查結果`,
+            `${cmd('pack export')} 匯出，可貼到遊戲中匯入　${cmd('pack import')} 匯入卡包 JSON 或 settings.json`,
+            `${subs('pack', ['create', 'rename', 'delete', 'merge'])} 建立、改名、刪除、合併`,
+            `${cmd('pack history')} 查看誰改了什麼`,
+          ].join('\n'),
+        },
+        {
+          name: '小提示',
+          value: [
+            '• 每個答案和題目都有固定編號（`A12`、`Q3`），刪除其他項目時不會改變',
+            '• 修改、刪除時可以在選項中輸入文字搜尋，從清單中選擇',
+            '• 新增時會自動略過卡包中已有的內容',
+          ].join('\n'),
+        },
+      )
+      .setFooter({ text: '完整說明：github.com/felix920506/disasterpr-editor/blob/main/bot/README.md' });
+
+    if (canManage(i)) {
+      embed.addFields({
+        name: '管理員設定',
+        value: [
+          `${cmd('config show')} 查看設定與備份狀態`,
+          `${cmd('config multi-pack')} 開放多個卡包　${cmd('config default-pack')} 預設卡包`,
+          `${cmd('config editor-role')} 限制可修改的身分組　${cmd('config export-style')} 匯出格式`,
+          `${cmd('config backup')} 立即備份並同步到 Git`,
+        ].join('\n'),
+      });
+    }
+    await i.reply({ embeds: [embed], flags: EPHEMERAL });
+  }
+
   const commandTable = {
     pack: packCommands,
     answer: itemCommands(ItemKind.ANSWER),
@@ -838,7 +920,9 @@ export function createInteractionHandler(ctx) {
         if (i.isRepliable()) await i.reply({ content: '這個機器人只能在伺服器中使用', flags: EPHEMERAL });
         return;
       }
-      if (i.isChatInputCommand()) {
+      if (i.isChatInputCommand() && i.commandName === 'help') {
+        await help(i);
+      } else if (i.isChatInputCommand()) {
         const handler = commandTable[i.commandName]?.[i.options.getSubcommand()];
         if (!handler) throw new UserError('未知的指令');
         if (i.commandName === 'config') requireManager(i);

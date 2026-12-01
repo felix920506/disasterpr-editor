@@ -16,13 +16,13 @@ const ADMIN = { id: '1', name: '管理員', perms: [PermissionFlagsBits.ManageGu
 const BOB = { id: '2', name: 'Bob' };
 const silent = { error: (e) => { throw e; }, log() {}, warn() {} };
 
-function setup(t, { fetch } = {}) {
+function setup(t, { fetch, commandIds } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'disasterpr-handler-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = new PackStore(openDatabase(':memory:'));
   const mirror = new JsonMirror({ dir });
   store.on((e) => mirror.apply(store, e));
-  const handle = createInteractionHandler({ store, mirror, logger: silent, fetch });
+  const handle = createInteractionHandler({ store, mirror, logger: silent, fetch, commandIds });
   return { store, mirror, handle };
 }
 
@@ -83,7 +83,7 @@ async function run(handle, type, opts) {
 
 test('指令定義符合 Discord 限制', () => {
   const data = commandData();
-  assert.deepEqual(data.map((c) => c.name), ['pack', 'answer', 'question', 'config', MESSAGE_ANSWER_COMMAND]);
+  assert.deepEqual(data.map((c) => c.name), ['pack', 'answer', 'question', 'config', 'help', MESSAGE_ANSWER_COMMAND]);
   assert.equal(data.at(-1).type, 3, '訊息右鍵選單指令');
 });
 
@@ -320,4 +320,32 @@ test('訊息右鍵選單：多卡包且沒有預設卡包時先選擇卡包', as
   await run(handle, 'command', { user: ADMIN, command: 'config', sub: 'default-pack', options: { pack: '食物' } });
   out = await fromMessage('鹽酥雞');
   assert.match(text(out.replies[0]), /在「食物」新增了 1 個答案/);
+});
+
+test('/help 顯示說明與目前伺服器狀態', async (t) => {
+  const { handle } = setup(t, { commandIds: new Map([['answer', '111']]) });
+  let out = await run(handle, 'command', { command: 'help' });
+  assert.ok(isEphemeral(out.replies[0]));
+  let embed = out.replies[0].embeds[0].toJSON();
+  assert.match(embed.description, /單一卡包/);
+  assert.match(embed.description, /所有成員都可以修改/);
+  const answers = embed.fields.find((f) => f.name === '答案').value;
+  assert.match(answers, /<\/answer add:111>/, '已知 ID 的指令可以點擊');
+  assert.match(answers, /新增為答案/);
+  assert.match(embed.fields.find((f) => f.name === '題目').value, /`\/question add`/);
+  assert.ok(!embed.fields.some((f) => f.name === '管理員設定'), '一般成員看不到管理指令');
+  for (const f of embed.fields) assert.ok(f.value.length <= 1024, f.name);
+
+  await run(handle, 'command', { user: ADMIN, command: 'config', sub: 'multi-pack', options: { enabled: true } });
+  await run(handle, 'command', { user: ADMIN, command: 'config', sub: 'editor-role', options: { role: { id: '55' } } });
+  out = await run(handle, 'command', { command: 'help' });
+  embed = out.replies[0].embeds[0].toJSON();
+  assert.match(embed.description, /多個卡包/);
+  assert.match(embed.description, /未設定預設卡包/);
+  assert.match(embed.description, /只有 <@&55> 身分組的成員可以修改/);
+
+  out = await run(handle, 'command', { user: ADMIN, command: 'help' });
+  embed = out.replies[0].embeds[0].toJSON();
+  assert.match(embed.description, /你可以修改卡包/);
+  assert.ok(embed.fields.some((f) => f.name === '管理員設定'));
 });

@@ -6,3 +6,4 @@
 !bot/package.json
 !bot/package-lock.json
 !bot/src/
+!bot/docker-entrypoint.sh

@@ -9,7 +9,7 @@
  */
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { loadConfig, loadEnvFile } from './config.js';
+import { checkDataDirWritable, loadConfig, loadEnvFile } from './config.js';
 import { openDatabase } from './db.js';
 import { JsonMirror } from './mirror.js';
 import { PackStore } from './store.js';
@@ -30,6 +30,7 @@ async function main() {
   loadEnvFile();
   const config = loadConfig();
   const force = process.argv.includes('--force');
+  checkDataDirWritable(config);
 
   if (config.git.enabled) {
     const { restoredFromRemote } = await new GitSync({ dir: config.backupDir, ...config.git }).init();

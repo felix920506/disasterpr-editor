@@ -44,7 +44,7 @@
 
 ## 安裝
 
-需要 **Node.js 24 以上**（使用內建的 `node:sqlite`，不需要安裝或架設資料庫伺服器）。使用 Git 同步時，主機上需要安裝 `git`。
+### 第一步：建立 Discord 機器人
 
 1. 在 [Discord Developer Portal](https://discord.com/developers/applications) 建立應用程式，到「Bot」頁面取得 token。不需要開啟任何 Privileged Gateway Intents。
 2. 在「OAuth2 → URL Generator」勾選 `bot` 與 `applications.commands`，Bot 權限勾選以下三項，再用產生的網址把機器人加入伺服器：
@@ -55,34 +55,18 @@
    | 嵌入連結 | Embed Links |
    | 附加檔案 | Attach Files |
 
-3. 安裝與設定：
+### 第二步：選擇執行方式
 
-   ```sh
-   git clone <本專案> && cd <本專案>/bot   # 機器人會讀取上一層的 js/ 核心邏輯，請保留整個專案
-   npm install
-   cp .env.example .env                   # 填入 DISCORD_TOKEN
-   npm start
-   ```
+| 方式 | 適合 | 需要安裝 |
+| --- | --- | --- |
+| [Docker](#使用-docker建議)（建議） | 長時間開機的伺服器、NAS、Linux 主機 | Docker |
+| [Windows 執行檔](#windows-執行檔) | 用 Windows 電腦執行 | 不需要 |
+| [Node.js](#進階直接以-nodejs-執行開發與測試)（進階） | 開發與測試 | Node.js 24 以上 |
 
-   啟動時會自動註冊 slash 指令。全域指令第一次可能需要幾分鐘才會出現；測試時可設定 `DISCORD_GUILD_ID`，只註冊到該伺服器並立即生效。
+不論哪種方式，都只需要設定 `DISCORD_TOKEN`；其他設定見[設定一覽](#設定一覽)。機器人啟動時會自動註冊 slash 指令，全域指令第一次可能需要幾分鐘才會出現在 Discord 中。
 
-長期執行可以用 systemd、pm2 或 Docker 等方式管理，停止時請送出 `SIGINT`／`SIGTERM`，機器人會先完成 Git 提交再結束。
+### 使用 Docker（建議）
 
-### Windows 執行檔
-
-不想安裝 Node.js 的 Windows 使用者，可以到 [Releases](https://github.com/felix920506/disasterpr-editor/releases) 下載 `disasterpr-bot-windows-x64.zip`（不需要另外安裝 Node.js）：
-
-1. 解壓縮到任意資料夾。
-2. 點兩下 `disasterpr-bot.exe`，第一次執行會在旁邊建立 `.env`；用記事本開啟並填入 `DISCORD_TOKEN` 後存檔。
-3. 再點兩下 `disasterpr-bot.exe` 啟動。視窗開著時機器人才會運作；按 Ctrl+C 停止。
-
-- 資料存放在執行檔旁的 `data` 資料夾。更新版本時只要用新的 `disasterpr-bot.exe` 取代舊的，`data` 與 `.env` 請保留。
-- 執行檔沒有數位簽章，第一次啟動時 Windows SmartScreen 可能顯示「Windows 已保護您的電腦」，請按「其他資訊」→「仍要執行」。
-- 還原備份：`disasterpr-bot.exe restore --force`。
-- 使用 Git 同步時需要先安裝 [Git for Windows](https://git-scm.com/download/win)。
-- 壓縮檔中的 `README.txt` 有完整的使用步驟，`THIRD_PARTY_NOTICES.txt` 為內含的 Node.js 與套件的授權條款。
-
-### 使用 Docker
 
 每次 `main` 分支更新或推送 `v*` 標籤時，GitHub Actions 會建置映像檔（`linux/amd64`、`linux/arm64`）並發布到 GHCR。
 
@@ -129,10 +113,45 @@ docker compose logs -f
 - 可用標籤：`latest`（main 分支）、`sha-<提交>`，以及推送 `v1.2.3` 標籤時的 `1.2.3`、`1.2`。
 - 自行建置：在專案根目錄執行 `docker build -f bot/Dockerfile -t disasterpr-discord-bot .`。
 
+### Windows 執行檔
+
+
+到 [Releases](https://github.com/felix920506/disasterpr-editor/releases) 下載 `disasterpr-bot-windows-x64.zip`（不需要另外安裝 Node.js）：
+
+1. 解壓縮到任意資料夾。
+2. 點兩下 `disasterpr-bot.exe`，第一次執行會在旁邊建立 `.env`；用記事本開啟並填入 `DISCORD_TOKEN` 後存檔。
+3. 再點兩下 `disasterpr-bot.exe` 啟動。視窗開著時機器人才會運作；按 Ctrl+C 停止。
+
+- 資料存放在執行檔旁的 `data` 資料夾。更新版本時只要用新的 `disasterpr-bot.exe` 取代舊的，`data` 與 `.env` 請保留。
+- 執行檔沒有數位簽章，第一次啟動時 Windows SmartScreen 可能顯示「Windows 已保護您的電腦」，請按「其他資訊」→「仍要執行」。
+- 還原備份：`disasterpr-bot.exe restore --force`。
+- 使用 Git 同步時需要先安裝 [Git for Windows](https://git-scm.com/download/win)。
+- 壓縮檔中的 `README.txt` 有完整的使用步驟，`THIRD_PARTY_NOTICES.txt` 為內含的 Node.js 與套件的授權條款。
+
+### 進階：直接以 Node.js 執行（開發與測試）
+
+主要提供開發人員測試使用；一般使用請優先選擇 Docker 或 Windows 執行檔。
+
+需要 **Node.js 24 以上**（使用內建的 `node:sqlite`），使用 Git 同步時需要安裝 `git`。
+
+```sh
+git clone https://github.com/felix920506/disasterpr-editor.git
+cd disasterpr-editor/bot   # 機器人會讀取上一層的 js/ 核心邏輯，請保留整個專案
+npm install
+cp .env.example .env       # 填入 DISCORD_TOKEN
+npm start
+```
+
+- 測試時可設定 `DISCORD_GUILD_ID`，只把指令註冊到該伺服器，修改指令後會立即生效。
+- 資料存放在 `bot/data/`。還原備份：`npm run restore -- --force`。
+- 若要用這種方式長期執行（例如 systemd、pm2），停止時請送出 `SIGINT`／`SIGTERM`，機器人會先完成 Git 提交再結束。
+
 ## 資料與備份
 
+資料目錄的位置：Docker 為掛載的 `./data`，Windows 執行檔為執行檔旁的 `data`，以 Node.js 執行時為 `bot/data`。
+
 ```
-bot/data/
+data/
 ├── bot.db                                   SQLite 資料庫（主要資料）
 └── backup/                                  JSON 備份（啟用 Git 時就是 Git 倉庫）
     ├── README.md
@@ -148,13 +167,13 @@ bot/data/
 ### 還原
 
 - **資料庫遺失**：直接啟動機器人。資料庫是空的而備份目錄有資料時，會自動從備份還原。
-- **資料庫損毀或想退回備份的內容**：停止機器人後執行
+- **資料庫損毀或想退回備份的內容**：停止機器人後執行還原，現有資料庫會先另存為 `bot.db.<時間>.bak`：
 
-  ```sh
-  npm run restore -- --force   # 現有資料庫會先另存為 bot.db.<時間>.bak
-  ```
-
-  使用 Windows 執行檔時為 `disasterpr-bot.exe restore --force`。
+  | 執行方式 | 指令 |
+  | --- | --- |
+  | Docker | `docker compose run --rm bot node src/restore.js --force` |
+  | Windows 執行檔 | `disasterpr-bot.exe restore --force` |
+  | Node.js | `npm run restore -- --force` |
 
 - 還原時會保留卡包 ID 與伺服器設定，但答案和題目的編號會從 1 重新編排（遊戲格式中沒有編號）。修改紀錄（`/pack history`）只存在資料庫中，無法從備份還原。
 
@@ -172,12 +191,12 @@ GIT_REMOTE_URL=git@github.com:<帳號>/<倉庫>.git
 - 修改後等待 `GIT_COMMIT_DELAY_MS`（預設 15 秒）再提交，期間的多次修改合併為一次提交；提交訊息會列出每項修改與修改者。
 - 推送失敗（例如網路問題）會在下次提交時重試；`/config show` 會顯示最後提交、推送時間與錯誤，`/config backup` 可立即同步。錯誤訊息中的 token 會被隱藏。
 - **在新主機上還原**：設定相同的 `GIT_REMOTE_URL` 後直接啟動。`backup/` 不存在時會從遠端取回，再自動還原資料庫。
-- 機器人的資料庫是唯一的資料來源，遠端倉庫只是備份。如果有人直接修改遠端倉庫，推送時會保留機器人的內容（`git merge -s ours`），遠端的修改留在歷史中但不會套用。想用遠端的內容時，請停止機器人，在 `backup/` 中 `git pull` 後執行 `npm run restore -- --force`。
+- 機器人的資料庫是唯一的資料來源，遠端倉庫只是備份。如果有人直接修改遠端倉庫，推送時會保留機器人的內容（`git merge -s ours`），遠端的修改留在歷史中但不會套用。想用遠端的內容時，請停止機器人，在 `backup/` 中 `git pull` 後[執行還原](#還原)。
 - 不想推送到遠端、只想在本機保留歷史時，設定 `GIT_ENABLED=true` 且不設定 `GIT_REMOTE_URL`。
 
 ## 設定一覽
 
-所有設定都可以寫在 `bot/.env` 或設為環境變數，詳見 [`.env.example`](.env.example)。
+所有設定都可以寫在 `.env`（Docker 為 `env_file` 指定的檔案，Windows 為執行檔旁的 `.env`，Node.js 為 `bot/.env`）或設為環境變數，詳見 [`.env.example`](.env.example)。
 
 | 變數 | 說明 | 預設 |
 | --- | --- | --- |

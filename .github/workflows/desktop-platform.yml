@@ -22,8 +22,22 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # 版本號在建置時填入：推送 v* 標籤時為標籤的版本號（v0.1 → 0.1.0），
+      # 其他建置為開發版本 0.0.0-dev-<commit>，啟動時會提示使用者
+      - name: 決定版本號
+        id: version
+        shell: bash
+        run: |
+          version=$(node scripts/build-version.mjs)
+          echo "版本號：$version"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+        env:
+          # PR 使用 PR 分支最新的 commit，而不是 GitHub 產生的合併 commit
+          BUILD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: 建置安裝檔（未簽章）
-        run: npx electron-builder --publish never
+        # PowerShell 會把 -c.extraMetadata 從句點處拆開，因此一律用 bash
+        shell: bash
+        run: npx electron-builder --publish never -c.extraMetadata.version=${{ steps.version.outputs.value }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - uses: actions/upload-artifact@v4

@@ -1,7 +1,7 @@
 {
   "name": "disasterpr-editor",
   "productName": "災難公關卡包編輯器",
-  "version": "0.1.0",
+  "version": "0.0.0-dev",
   "private": true,
   "type": "module",
   "description": "災難公關卡包編輯器",

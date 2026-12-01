@@ -42,6 +42,8 @@ await build({
   format: 'cjs',
   // discord.js 的選用加速套件，未安裝時會自動略過
   external: ['zlib-sync', 'bufferutil', 'utf-8-validate'],
+  // 版本號由 CI 在建置時以 BOT_VERSION 傳入（見 ../scripts/build-version.mjs）
+  define: { __BOT_VERSION__: JSON.stringify(process.env.BOT_VERSION ?? '') },
   logLevel: 'warning',
   // config.js、restore.js 只在非執行檔模式使用 import.meta.url
   logOverride: { 'empty-import-meta': 'silent' },

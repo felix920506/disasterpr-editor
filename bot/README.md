@@ -4,6 +4,8 @@
 
 卡包的解析、驗證、重複判斷與輸出，都和網頁版編輯器共用同一套核心邏輯（`../js/cardpack.js`、`../js/settings.js`），兩邊產生的卡包格式完全相同。
 
+機器人會儲存哪些資料（包括操作紀錄中的 Discord 使用者 ID 與顯示名稱）、會連線到哪裡，請見[隱私權政策](../PRIVACY.md)。架設給其他人使用時，建議讓成員知道這份政策；`/help` 的說明下方也有連結。
+
 ## 功能
 
 | 功能 | 指令 |
@@ -213,6 +215,13 @@ GIT_REMOTE_URL=git@github.com:<帳號>/<倉庫>.git
 | `GIT_BRANCH` | 推送的分支 | `main` |
 | `GIT_AUTHOR_NAME`／`GIT_AUTHOR_EMAIL` | 提交者 | `災難公關卡包機器人` |
 | `GIT_COMMIT_DELAY_MS` | 提交前等待的毫秒數 | `15000` |
+| `UPDATE_CHECK` | 啟動時與每天從 GitHub 檢查是否有新版本 | `true` |
+
+### 檢查更新
+
+機器人啟動後會向 GitHub 查詢最新的 Release，之後每天查詢一次；有新版本時在日誌（主控台）中顯示版本號、下載連結與更新方式，不會自動更新。查詢時不會傳送任何伺服器或卡包資料。不需要時設定 `UPDATE_CHECK=false`。
+
+版本號由 CI 在建置時填入：從 `v*` 標籤建置的 Docker 映像檔（`latest`、版本標籤）與 Windows 執行檔是正式版本；其他建置（`latest-dev`、`sha-<提交>` 映像檔、PR 建置）是開發版本，版本號為 `0.0.0-dev-<commit>`。開發版本與直接以 Node.js 執行原始碼時，啟動時會在日誌中提示正在使用開發版本（附 commit 連結），並且不檢查更新。
 
 ## 開發
 

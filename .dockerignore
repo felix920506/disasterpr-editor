@@ -3,6 +3,7 @@
 !js/cardpack.js
 !js/settings.js
 !js/library.js
+!js/update.js
 !bot/package.json
 !bot/package-lock.json
 !bot/src/

@@ -36,7 +36,7 @@ import {
   itemRef,
   kindName,
 } from './store.js';
-import { ISSUES_URL } from './config.js';
+import { ISSUES_URL, PRIVACY_URL } from './config.js';
 import { redact } from './git.js';
 import { MESSAGE_ANSWER_COMMAND } from './commands.js';
 import { joinLines, md, packFileName, parseItemRefs, refCode, styleName, timestamp } from './format.js';
@@ -759,6 +759,7 @@ export function createInteractionHandler(ctx) {
     }
     const links = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setLabel('回報問題').setStyle(ButtonStyle.Link).setURL(ISSUES_URL),
+      new ButtonBuilder().setLabel('隱私權政策').setStyle(ButtonStyle.Link).setURL(PRIVACY_URL),
     );
     await i.reply({ embeds: [embed], components: [links], flags: EPHEMERAL });
   }

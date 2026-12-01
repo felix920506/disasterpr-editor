@@ -221,7 +221,7 @@ function registerIpc() {
 /* ------------------------------------------------------------------ */
 
 /** 這個平台的安裝檔；最新版本已上傳這個檔案時才通知更新 */
-const PLATFORM_ASSET = { win32: /\.exe$/i, darwin: /\.dmg$/i, linux: /\.AppImage$/i }[process.platform] ?? null;
+const PLATFORM_ASSET = { win32: /\.exe$/i, darwin: /-mac\.zip$/i, linux: /\.AppImage$/i }[process.platform] ?? null;
 
 /**
  * 這次建置的版本。版本號由 CI 在建置時填入 package.json（見 scripts/build-version.mjs）：

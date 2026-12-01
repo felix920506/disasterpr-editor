@@ -113,7 +113,7 @@ Windows 與 Linux 的位置是依 Unity 的 `persistentDataPath` 慣例推得，
 
 桌面版沒有 Apple 的簽章與公證，從網路下載後 macOS 會加上「隔離」標記（quarantine），開啟時會顯示「「DisasterPR Editor」已損毀，無法打開。你應該將它丟到垃圾桶」。App 並沒有損壞；這時「系統設定 → 隱私權與安全性」的「強制打開」與右鍵 →「打開」都無法開啟，必須移除隔離標記：
 
-1. 把 `DisasterPR Editor.app` 從 `.dmg` 拖到「應用程式」資料夾。
+1. 解壓縮下載的 `.zip`，把 `DisasterPR Editor.app` 移到「應用程式」資料夾。
 2. 開啟「終端機」，執行
 
    ```sh

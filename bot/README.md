@@ -81,8 +81,10 @@ services:
     image: ghcr.io/felix920506/disasterpr-discord-bot:latest
     restart: unless-stopped
     env_file: .env
-    # 以擁有 ./data 的主機使用者執行，請改成 `id -u`:`id -g` 的結果
-    user: "1000:1000"
+    environment:
+      # 資料檔案在主機上的擁有者，請改成主機上 `id -u`、`id -g` 的結果
+      PUID: "1000"
+      PGID: "1000"
     # 使用 Docker 預設的 bridge 網路，不另外為每個 Compose 專案建立網路
     # （機器人只需要連線到 Discord 與 Git 遠端，不需要和其他容器通訊）
     network_mode: bridge
@@ -91,12 +93,12 @@ services:
 ```
 
 ```sh
-mkdir -p data              # 先自行建立，否則 Docker 會以 root 身分建立，機器人將無法寫入
 cp .env.example .env       # 填入 DISCORD_TOKEN（.env.example 可從本專案的 bot/ 目錄取得）
 docker compose up -d
 docker compose logs -f
 ```
 
+- **權限**：容器以 root 啟動，先把 `./data` 及其中檔案的擁有者改為 `PUID:PGID`，再以該身分執行機器人，因此 `./data` 不必事先建立，也不用另外調整權限。請不要使用 `user:`／`--user`，否則容器無法修正擁有者，資料目錄不可寫入時機器人會在啟動時顯示錯誤並結束。
 - 主機上的 `./data` 包含 `bot.db`（SQLite 資料庫）與 `backup/`（JSON 備份，遊戲格式）。
 - **備份**：`./data/backup/` 隨時都是最新的卡包，可以直接複製；要連同資料庫一起備份時，請先 `docker compose stop` 再複製整個 `./data`（資料庫使用 WAL 模式，執行中複製可能不完整）。
 - **還原**：把備份放回 `./data/backup/` 後執行
@@ -108,8 +110,8 @@ docker compose logs -f
   ```
 
 - **更新**：`docker compose pull && docker compose up -d`。
-- 不使用 Compose 時：`docker run -d --name disasterpr-bot --restart unless-stopped --env-file .env --user "$(id -u):$(id -g)" -v "$PWD/data:/app/bot/data" ghcr.io/felix920506/disasterpr-discord-bot:latest`。
-- Git 同步建議使用 HTTPS token 網址。使用 SSH 時，需要把金鑰與 `known_hosts` 掛載到容器中，並以 `GIT_SSH_COMMAND` 環境變數指定（例如 `ssh -i /ssh/id_ed25519 -o UserKnownHostsFile=/ssh/known_hosts`），因為以 `user:` 指定的使用者在容器中沒有家目錄。
+- 不使用 Compose 時：`docker run -d --name disasterpr-bot --restart unless-stopped --env-file .env -e PUID="$(id -u)" -e PGID="$(id -g)" -v "$PWD/data:/app/bot/data" ghcr.io/felix920506/disasterpr-discord-bot:latest`。
+- Git 同步建議使用 HTTPS token 網址。使用 SSH 時，需要把金鑰與 `known_hosts` 掛載到容器中，並以 `GIT_SSH_COMMAND` 環境變數指定（例如 `ssh -i /ssh/id_ed25519 -o UserKnownHostsFile=/ssh/known_hosts`）（`PUID` 不是 1000 時，容器中的家目錄是 `/tmp`，不會讀取 `~/.ssh`）。
 - 可用標籤：`latest`（main 分支）、`sha-<提交>`，以及推送 `v1.2.3` 標籤時的 `1.2.3`、`1.2`。
 - 自行建置：在專案根目錄執行 `docker build -f bot/Dockerfile -t disasterpr-discord-bot .`。
 

@@ -1,6 +1,7 @@
 /**
  * 讀取機器人設定（環境變數，或 bot/.env 檔案）。
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OutputStyle } from '../../js/cardpack.js';
@@ -57,4 +58,30 @@ export function loadConfig(env = process.env) {
       commitDelayMs: int(env.GIT_COMMIT_DELAY_MS, 15_000),
     },
   };
+}
+
+/**
+ * 確認資料目錄（與其中已存在的資料庫檔案）可以寫入，否則丟出說明清楚的錯誤。
+ * @param {ReturnType<typeof loadConfig>} config
+ */
+export function checkDataDirWritable(config) {
+  const targets = [config.dataDir, config.backupDir, config.dbPath, `${config.dbPath}-wal`, `${config.dbPath}-shm`];
+  for (const target of targets) {
+    try {
+      if (target === config.dataDir || target === config.backupDir) fs.mkdirSync(target, { recursive: true });
+      else if (!fs.existsSync(target)) continue;
+      fs.accessSync(target, fs.constants.W_OK);
+    } catch (err) {
+      const uid = process.getuid?.();
+      const gid = process.getgid?.();
+      const who = uid === undefined ? '' : `（目前以 UID ${uid}、GID ${gid} 執行）`;
+      const error = new Error(
+        `無法寫入 ${target}${who}：${err.code ?? err.message}。\n` +
+        '請確認資料目錄及其中的檔案可以由這個使用者寫入。' +
+        '使用 Docker 時，請不要以 user: 或 --user 指定使用者，改用 PUID、PGID 環境變數（見 bot/README.md）。',
+      );
+      error.code = 'DATA_DIR_NOT_WRITABLE';
+      throw error;
+    }
+  }
 }

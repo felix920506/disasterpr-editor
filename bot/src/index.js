@@ -2,7 +2,7 @@
  * 災難公關卡包 Discord 機器人進入點。
  */
 import { Client, Events, GatewayIntentBits } from 'discord.js';
-import { loadConfig, loadEnvFile } from './config.js';
+import { checkDataDirWritable, loadConfig, loadEnvFile } from './config.js';
 import { openDatabase } from './db.js';
 import { GitSync, redact } from './git.js';
 import { createInteractionHandler } from './handlers.js';
@@ -26,6 +26,8 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+
+  checkDataDirWritable(config);
 
   // 1. Git（必須在寫入備份之前初始化，才能在新主機上從遠端取回備份）
   let git = null;
@@ -108,6 +110,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  logger.error(err);
+  logger.error(err.code === 'DATA_DIR_NOT_WRITABLE' ? err.message : err);
   process.exitCode = 1;
 });

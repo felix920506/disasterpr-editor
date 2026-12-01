@@ -65,6 +65,37 @@ jobs:
             org.opencontainers.image.title=災難公關卡包 Discord 機器人
             org.opencontainers.image.description=讓 Discord 伺服器成員共同編輯災難公關自訂卡包
 
+      - name: 建置測試用映像檔（amd64）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: bot/Dockerfile
+          load: true
+          tags: disasterpr-discord-bot:test
+          cache-from: type=gha
+
+      # 模擬 Docker 以 root 身分建立的 bind mount 目錄：機器人應能修正擁有者並開啟資料庫，
+      # 之後才因為 token 無效而登入失敗
+      - name: 測試映像檔
+        run: |
+          mkdir data
+          sudo chown root:root data
+          docker run -d --name bot-test \
+            -e DISCORD_TOKEN=invalid.token.value -e GIT_ENABLED=true -e PUID=1234 -e PGID=1234 \
+            -v "$PWD/data:/app/bot/data" disasterpr-discord-bot:test
+          for i in $(seq 60); do
+            docker logs bot-test 2>&1 | grep -q 'TokenInvalid' && break
+            sleep 1
+          done
+          docker logs bot-test > bot.log 2>&1
+          docker rm -f bot-test
+          cat bot.log
+          grep -q 'TokenInvalid' bot.log   # 已通過資料庫與備份初始化，到達登入步驟
+          ls -lan data data/backup
+          test -f data/bot.db
+          test "$(stat -c %u:%g data/bot.db)" = "1234:1234"
+          test -d data/backup/.git
+
       # PR 只建置不發布
       - name: 建置並發布
         uses: docker/build-push-action@v6

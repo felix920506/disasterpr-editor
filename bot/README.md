@@ -113,7 +113,7 @@ docker compose logs -f
 - **更新**：`docker compose pull && docker compose up -d`。
 - 不使用 Compose 時：`docker run -d --name disasterpr-bot --restart unless-stopped --env-file .env -e PUID="$(id -u)" -e PGID="$(id -g)" -v "$PWD/data:/app/bot/data" ghcr.io/felix920506/disasterpr-discord-bot:latest`。
 - Git 同步建議使用 HTTPS token 網址。使用 SSH 時，需要把金鑰與 `known_hosts` 掛載到容器中，並以 `GIT_SSH_COMMAND` 環境變數指定（例如 `ssh -i /ssh/id_ed25519 -o UserKnownHostsFile=/ssh/known_hosts`）（`PUID` 不是 1000 時，容器中的家目錄是 `/tmp`，不會讀取 `~/.ssh`）。
-- 可用標籤：`latest`（main 分支）、`sha-<提交>`，以及推送 `v1.2.3` 標籤時的 `1.2.3`、`1.2`。
+- 可用標籤：`latest`（最新發布的版本）、`latest-dev`（main 分支最新的提交，可能不穩定）、版本標籤本身（例如 `v0.1`；符合 `v1.2.3` 格式時另有 `1.2.3`、`1.2`），以及 `sha-<提交>`。
 - 自行建置：在專案根目錄執行 `docker build -f bot/Dockerfile -t disasterpr-discord-bot .`。
 
 ### Windows 執行檔

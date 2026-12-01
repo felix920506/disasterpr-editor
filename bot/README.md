@@ -4,6 +4,8 @@
 
 卡包的解析、驗證、重複判斷與輸出，都和網頁版編輯器共用同一套核心邏輯（`../js/cardpack.js`、`../js/settings.js`），兩邊產生的卡包格式完全相同。
 
+機器人會儲存哪些資料（包括操作紀錄中的 Discord 使用者 ID 與顯示名稱）、會連線到哪裡，請見[隱私權政策](../PRIVACY.md)。架設給其他人使用時，建議讓成員知道這份政策；`/help` 的說明下方也有連結。
+
 ## 功能
 
 | 功能 | 指令 |
@@ -113,7 +115,7 @@ docker compose logs -f
 - **更新**：`docker compose pull && docker compose up -d`。
 - 不使用 Compose 時：`docker run -d --name disasterpr-bot --restart unless-stopped --env-file .env -e PUID="$(id -u)" -e PGID="$(id -g)" -v "$PWD/data:/app/bot/data" ghcr.io/felix920506/disasterpr-discord-bot:latest`。
 - Git 同步建議使用 HTTPS token 網址。使用 SSH 時，需要把金鑰與 `known_hosts` 掛載到容器中，並以 `GIT_SSH_COMMAND` 環境變數指定（例如 `ssh -i /ssh/id_ed25519 -o UserKnownHostsFile=/ssh/known_hosts`）（`PUID` 不是 1000 時，容器中的家目錄是 `/tmp`，不會讀取 `~/.ssh`）。
-- 可用標籤：`latest`（main 分支）、`sha-<提交>`，以及推送 `v1.2.3` 標籤時的 `1.2.3`、`1.2`。
+- 可用標籤：`latest`（最新發布的版本）、`latest-dev`（main 分支最新的提交，可能不穩定）、版本標籤本身（例如 `v0.1`；符合 `v1.2.3` 格式時另有 `1.2.3`、`1.2`），以及 `sha-<提交>`。
 - 自行建置：在專案根目錄執行 `docker build -f bot/Dockerfile -t disasterpr-discord-bot .`。
 
 ### Windows 執行檔
@@ -213,6 +215,13 @@ GIT_REMOTE_URL=git@github.com:<帳號>/<倉庫>.git
 | `GIT_BRANCH` | 推送的分支 | `main` |
 | `GIT_AUTHOR_NAME`／`GIT_AUTHOR_EMAIL` | 提交者 | `災難公關卡包機器人` |
 | `GIT_COMMIT_DELAY_MS` | 提交前等待的毫秒數 | `15000` |
+| `UPDATE_CHECK` | 啟動時與每天從 GitHub 檢查是否有新版本 | `true` |
+
+### 檢查更新
+
+機器人啟動後會向 GitHub 查詢最新的 Release，之後每天查詢一次；有新版本時在日誌（主控台）中顯示版本號、下載連結與更新方式，不會自動更新。查詢時不會傳送任何伺服器或卡包資料。不需要時設定 `UPDATE_CHECK=false`。
+
+版本號由 CI 在建置時填入：從 `v*` 標籤建置的 Docker 映像檔（`latest`、版本標籤）與 Windows 執行檔是正式版本；其他建置（`latest-dev`、`sha-<提交>` 映像檔、PR 建置）是開發版本，版本號為 `0.0.0-dev-<commit>`。開發版本與直接以 Node.js 執行原始碼時，啟動時會在日誌中提示正在使用開發版本（附 commit 連結），並且不檢查更新。
 
 ## 開發
 

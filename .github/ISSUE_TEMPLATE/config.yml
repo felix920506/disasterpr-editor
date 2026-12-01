@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Discord 機器人使用說明
+    url: https://github.com/felix920506/disasterpr-editor/blob/main/bot/README.md
+    about: 架設與使用 Discord 機器人的完整說明

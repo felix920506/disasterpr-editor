@@ -55,6 +55,8 @@ export function loadConfig(env = process.env) {
     /** 只把指令註冊到這個伺服器（測試用，更新會立即生效）；留空則註冊為全域指令 */
     commandGuildId: env.DISCORD_GUILD_ID?.trim() || null,
     registerCommands: bool(env.REGISTER_COMMANDS, true),
+    /** 啟動時與每天從 GitHub 檢查是否有新版本（只記錄在日誌中） */
+    updateCheck: bool(env.UPDATE_CHECK, true),
     dataDir,
     dbPath: path.resolve(dataDir, env.DB_FILE || 'bot.db'),
     backupDir: path.resolve(dataDir, env.BACKUP_DIR || 'backup'),
@@ -95,3 +97,12 @@ export function checkDataDirWritable(config) {
     }
   }
 }
+
+/** 執行方式，用於說明如何更新：Docker 映像檔、單一執行檔，或直接執行原始碼 */
+export const DISTRIBUTION = process.env.BOT_DISTRIBUTION === 'docker' ? 'docker' : IS_EXECUTABLE ? 'exe' : 'source';
+
+/** 隱私權政策 */
+export const PRIVACY_URL = 'https://github.com/felix920506/disasterpr-editor/blob/main/PRIVACY.md';
+
+/** 回報問題的網址（GitHub Issues） */
+export const ISSUES_URL = 'https://github.com/felix920506/disasterpr-editor/issues/new/choose';

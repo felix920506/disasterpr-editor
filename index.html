@@ -24,6 +24,8 @@
       <button type="button" id="btn-import">匯入卡包</button>
       <button type="button" id="btn-export-multi">匯出多個卡包</button>
       <button type="button" id="btn-export" class="primary">匯出此卡包</button>
+      <button type="button" id="btn-update" hidden>檢查更新</button>
+      <a class="button" id="btn-report" href="https://github.com/felix920506/disasterpr-editor/issues/new/choose" target="_blank" rel="noopener" title="在 GitHub 回報問題或提出建議">回報問題</a>
     </nav>
   </header>
 
@@ -31,6 +33,21 @@
     <div class="notice">
       <span>也有桌面版（Windows／macOS／Linux）：經你同意後可以直接從電腦中找到並讀取遊戲的設定檔。<a id="desktop-hint-link" href="https://github.com/felix920506/disasterpr-editor/releases/latest" target="_blank" rel="noopener">下載桌面版</a></span>
       <button type="button" id="desktop-hint-close">不再顯示</button>
+    </div>
+  </div>
+  <div class="notices" id="dev-notice" hidden>
+    <div class="notice notice-warning" role="status">
+      <span id="dev-notice-text"></span>
+      <button type="button" id="dev-notice-close">知道了</button>
+    </div>
+  </div>
+  <div class="notices" id="update-notice" hidden>
+    <div class="notice">
+      <span id="update-notice-text"></span>
+      <span class="notice-actions">
+        <button type="button" id="update-notice-skip">略過這個版本</button>
+        <button type="button" id="update-notice-close">稍後提醒</button>
+      </span>
     </div>
   </div>
   <div id="notices" class="notices" aria-live="polite"></div>
@@ -123,6 +140,7 @@
   <footer class="footer">
     <p>支援遊戲「匯入／匯出」的文字卡包格式與遊戲設定檔（settings.json）中的文字卡包。圖片卡包尚未支援。</p>
     <p>所有卡包與開啟的設定檔會自動儲存在此瀏覽器的 Local Storage，不會上傳到任何伺服器。清除瀏覽器資料或更換瀏覽器、裝置後就看不到了，重要的卡包請記得匯出備份。</p>
+    <p><a href="https://github.com/felix920506/disasterpr-editor/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a></p>
   </footer>
 
   <!-- 匯入 -->
@@ -303,7 +321,7 @@
       <div id="settings-empty" class="dialog-section">
         <p class="hint">開啟遊戲的設定檔（<code>settings.json</code>）即可編輯其中的文字卡包欄位。設定檔裡的卡包會加入「我的卡包」，編輯完成後再回到這裡下載新的設定檔。卡包以外的遊戲設定會原樣保留。</p>
         <div id="desktop-settings" class="desktop-box" hidden>
-          <p class="hint">桌面版可以直接從電腦中找到遊戲的設定檔。按下「從電腦中尋找」後會先詢問你是否允許讀取；只會讀取，不會修改或上傳任何檔案。</p>
+          <p class="hint">桌面版可以直接從電腦中找到遊戲的設定檔。按下「從電腦中尋找」後會先詢問你是否允許讀取；搜尋與讀取不會修改或上傳任何檔案。編輯完成後可以直接儲存回設定檔（每次儲存前都會再確認，並先備份原檔）。詳見<a href="https://github.com/felix920506/disasterpr-editor/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a>。</p>
           <ul class="found-list" id="desktop-found" hidden></ul>
           <p class="field-error" id="desktop-error" role="alert" hidden></p>
           <div class="dialog-actions">
@@ -337,7 +355,8 @@
           <label><input type="radio" name="settings-style" value="escaped"> 新版（<code>\uXXXX</code>）</label>
           <label><input type="radio" name="settings-style" value="raw"> 舊版（原始字元）</label>
         </fieldset>
-        <p class="hint">替換遊戲的設定檔前，請先關閉遊戲並備份原本的設定檔。遊戲執行中會覆蓋設定檔，而且不會重新讀取，替換後要重開遊戲才會生效。</p>
+        <p class="hint" id="settings-replace-hint">替換遊戲的設定檔前，請先關閉遊戲並備份原本的設定檔。遊戲執行中會覆蓋設定檔，而且不會重新讀取，替換後要重開遊戲才會生效。</p>
+        <p class="hint" id="settings-save-hint" hidden>儲存前請先關閉遊戲：遊戲執行中會覆蓋設定檔，而且不會重新讀取，儲存後要重開遊戲才會生效。覆寫前會自動備份原本的設定檔。</p>
         <div class="dialog-actions">
           <button type="button" id="settings-unload" class="danger">關閉設定檔</button>
           <label class="button">開啟其他設定檔<input type="file" id="settings-file-2" accept=".json,application/json,text/plain" hidden></label>
@@ -345,7 +364,25 @@
           <button value="close">關閉</button>
           <button type="button" id="settings-copy">複製內容</button>
           <button type="button" id="settings-download" class="primary">下載設定檔</button>
+          <button type="button" id="settings-save-as" hidden>另存新檔…</button>
+          <button type="button" id="settings-save" class="primary" hidden>儲存設定檔</button>
         </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 檢查更新（桌面版） -->
+  <dialog id="dlg-update" aria-labelledby="dlg-update-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-update-title">檢查更新</h2>
+      <p id="update-status" aria-live="polite"></p>
+      <p class="hint">檢查更新時只會向 GitHub 查詢最新發布的版本號，不會傳送你的資料，也不會自動下載或安裝。詳見<a href="https://github.com/felix920506/disasterpr-editor/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a>。</p>
+      <label class="inline-check"><input type="checkbox" id="update-auto"> 啟動時自動檢查更新</label>
+      <div class="dialog-actions">
+        <a class="button" href="https://github.com/felix920506/disasterpr-editor/releases" target="_blank" rel="noopener">所有版本</a>
+        <span class="spacer"></span>
+        <button value="close">關閉</button>
+        <button type="button" id="update-check" class="primary">重新檢查</button>
       </div>
     </form>
   </dialog>

@@ -1,13 +1,13 @@
 {
   "name": "disasterpr-editor",
   "productName": "災難公關卡包編輯器",
-  "version": "0.1.0",
+  "version": "0.0.0-dev",
   "private": true,
   "type": "module",
   "description": "災難公關卡包編輯器",
   "main": "desktop/main.js",
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test tests/*.test.js",
     "start": "python3 -m http.server 8000",
     "desktop": "electron .",
     "dist": "electron-builder",
@@ -46,7 +46,7 @@
       "category": "public.app-category.utilities"
     },
     "linux": {
-      "target": ["AppImage", "deb"],
+      "target": ["AppImage"],
       "category": "Utility"
     }
   }

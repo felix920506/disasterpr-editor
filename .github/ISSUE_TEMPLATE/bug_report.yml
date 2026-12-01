@@ -1,0 +1,60 @@
+name: 回報問題
+description: 回報錯誤、異常行為或無法正常使用的情況
+title: "[問題] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感謝你回報問題！請盡量填寫以下資訊，方便我們重現與修正。
+        回報前請先確認沒有重複的 Issue。請勿貼上 Discord 機器人的 Token 或其他私密資料。
+  - type: dropdown
+    id: edition
+    attributes:
+      label: 使用的版本
+      description: 你在哪個版本遇到問題？
+      options:
+        - 網頁版
+        - 桌面版（Windows）
+        - 桌面版（macOS）
+        - 桌面版（Linux）
+        - Discord 機器人（Docker）
+        - Discord 機器人（Windows 執行檔）
+        - Discord 機器人（Node.js）
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本號或瀏覽器
+      description: 桌面版或機器人請填版本號；網頁版請填瀏覽器與版本。
+      placeholder: 例如：v0.1.0、Chrome 140
+  - type: textarea
+    id: description
+    attributes:
+      label: 問題描述
+      description: 發生了什麼事？你原本預期會怎樣？
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 重現步驟
+      description: 如何讓問題再次發生？
+      placeholder: |
+        1. 開啟…
+        2. 按下…
+        3. 出現…
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 錯誤訊息或紀錄
+      description: 畫面上的錯誤訊息、機器人的 Console 輸出等。會自動以程式碼格式顯示。
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: 其他資訊
+      description: 截圖、出問題的卡包內容（請移除私人內容）等其他有助於了解問題的資訊。

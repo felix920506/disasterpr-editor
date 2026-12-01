@@ -335,6 +335,12 @@ test('/help 顯示說明與目前伺服器狀態', async (t) => {
   assert.match(embed.fields.find((f) => f.name === '題目').value, /`\/question add`/);
   assert.ok(!embed.fields.some((f) => f.name === '管理員設定'), '一般成員看不到管理指令');
   for (const f of embed.fields) assert.ok(f.value.length <= 1024, f.name);
+  const report = out.replies[0].components[0].toJSON().components[0];
+  assert.equal(report.label, '回報問題');
+  assert.match(report.url, /github\.com\/felix920506\/disasterpr-editor\/issues/);
+  const privacy = out.replies[0].components[0].toJSON().components[1];
+  assert.equal(privacy.label, '隱私權政策');
+  assert.match(privacy.url, /github\.com\/felix920506\/disasterpr-editor\/blob\/main\/PRIVACY\.md$/);
 
   await run(handle, 'command', { user: ADMIN, command: 'config', sub: 'multi-pack', options: { enabled: true } });
   await run(handle, 'command', { user: ADMIN, command: 'config', sub: 'editor-role', options: { role: { id: '55' } } });

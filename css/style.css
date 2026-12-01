@@ -136,6 +136,7 @@ button, .button {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
   transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
 }
 button:hover, .button:hover { background: var(--surface-2); }
@@ -230,6 +231,7 @@ button.danger:hover { background: var(--error-soft); border-color: var(--error);
 }
 
 .footer { max-width: 1240px; margin: 0 auto; padding: 0 16px 32px; color: var(--text-muted); font-size: 0.85rem; }
+.footer a, .hint a { color: inherit; font-weight: 600; text-underline-offset: 2px; }
 
 /* ---------- 卡包資訊 ---------- */
 
@@ -272,7 +274,9 @@ button.danger:hover { background: var(--error-soft); border-color: var(--error);
 .notice ul { margin: 0; padding-left: 1.2em; }
 .notice button { min-height: 28px; padding: 0 10px; flex: none; }
 .notice a { color: inherit; font-weight: 600; }
-#desktop-hint + .notices { padding-top: 8px; }
+#desktop-hint + .notices, #dev-notice + .notices, #update-notice + .notices { padding-top: 8px; }
+.notice-warning { background: var(--warning-soft); color: var(--warning); }
+.notice-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
 /* ---------- 分頁 ---------- */
 

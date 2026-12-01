@@ -105,7 +105,7 @@ export const commands = [
       .setName('import')
       .setDescription('匯入遊戲匯出的卡包 JSON 或遊戲設定檔 settings.json')
       .addAttachmentOption((o) => o.setName('file').setDescription('卡包 JSON 檔或 settings.json'))
-      .addStringOption((o) => o.setName('text').setDescription('或直接貼上遊戲匯出的卡包文字').setMaxLength(6000))
+      .addStringOption((o) => o.setName('text').setDescription('或直接貼上遊戲匯出的卡包文字（內容較長時可能被截斷，請存成檔案改用 file）').setMaxLength(6000))
       .addStringOption((o) => o
         .setName('mode')
         .setDescription('匯入方式（預設：多卡包模式建立新卡包，單一卡包模式加入現有卡包）')

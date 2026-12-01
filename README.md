@@ -40,7 +40,7 @@
 | 桌面版：Windows | ⚠️ 尚未在實機測試 |
 | 桌面版：Linux（AppImage） | ⚠️ 尚未在實機測試 |
 | Discord 機器人：Docker（Linux） | ✅ 已在實機測試 |
-| Discord 機器人：Windows 執行檔 | ⚠️ 尚未在實機測試 |
+| Discord 機器人：Windows 執行檔 | ✅ 已在實機測試 |
 
 遇到問題時歡迎[回報](https://github.com/felix920506/disasterpr-editor/issues)。
 

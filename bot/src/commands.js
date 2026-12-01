@@ -2,11 +2,16 @@
  * Slash 指令定義。
  */
 import {
+  ApplicationCommandType,
+  ContextMenuCommandBuilder,
   InteractionContextType,
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from 'discord.js';
 import { ImportMode } from './store.js';
+
+/** 訊息的右鍵選單（應用程式）指令：把訊息內容新增為答案 */
+export const MESSAGE_ANSWER_COMMAND = '新增為答案';
 
 const PACK_HELP = '卡包（單一卡包模式或已設定預設卡包時可省略）';
 
@@ -147,6 +152,10 @@ export const commands = [
       .setDescription('匯出卡包時預設使用的格式')
       .addStringOption((o) => o.setName('style').setDescription('格式').setRequired(true).addChoices(...styleChoices)))
     .addSubcommand((s) => s.setName('backup').setDescription('立即重新寫出 JSON 備份並同步到 Git')),
+
+  guildOnly(new ContextMenuCommandBuilder())
+    .setName(MESSAGE_ANSWER_COMMAND)
+    .setType(ApplicationCommandType.Message),
 ];
 
 export function commandData() {

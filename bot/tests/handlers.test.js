@@ -8,7 +8,7 @@ import { openDatabase } from '../src/db.js';
 import { PackStore } from '../src/store.js';
 import { JsonMirror } from '../src/mirror.js';
 import { createInteractionHandler, PAGE_SIZE } from '../src/handlers.js';
-import { commandData } from '../src/commands.js';
+import { MESSAGE_ANSWER_COMMAND, commandData } from '../src/commands.js';
 import { createPack, createQuestion, serializePack } from '../../js/cardpack.js';
 
 const G = '1001';
@@ -27,7 +27,7 @@ function setup(t, { fetch } = {}) {
 }
 
 /** 建立假的 Discord 互動物件，只實作機器人用到的部分 */
-function fake(type, { user = BOB, roles = [], options = {}, command, sub, focused, customId, fields } = {}) {
+function fake(type, { user = BOB, roles = [], options = {}, command, sub, focused, customId, fields, message, values } = {}) {
   const out = { replies: [], followUps: [], edits: [], updates: [], modal: null, choices: null };
   const get = (name) => options[name] ?? null;
   const i = {
@@ -46,6 +46,10 @@ function fake(type, { user = BOB, roles = [], options = {}, command, sub, focuse
     isChatInputCommand: () => type === 'command',
     isButton: () => type === 'button',
     isModalSubmit: () => type === 'modal',
+    isMessageContextMenuCommand: () => type === 'message-command',
+    isStringSelectMenu: () => type === 'select',
+    targetMessage: message,
+    values,
     isRepliable: () => type !== 'autocomplete',
     options: {
       getSubcommand: () => sub,
@@ -61,7 +65,7 @@ function fake(type, { user = BOB, roles = [], options = {}, command, sub, focuse
     async deferReply(p) { i.deferred = true; out.deferFlags = p?.flags; },
     async editReply(p) { i.replied = true; out.edits.push(p); },
     async followUp(p) { out.followUps.push(p); },
-    async update(p) { out.updates.push(p); },
+    async update(p) { i.replied = true; out.updates.push(p); },
     async showModal(m) { out.modal = m.toJSON(); },
     async respond(c) { out.choices = c; },
   };
@@ -79,7 +83,8 @@ async function run(handle, type, opts) {
 
 test('指令定義符合 Discord 限制', () => {
   const data = commandData();
-  assert.deepEqual(data.map((c) => c.name), ['pack', 'answer', 'question', 'config']);
+  assert.deepEqual(data.map((c) => c.name), ['pack', 'answer', 'question', 'config', MESSAGE_ANSWER_COMMAND]);
+  assert.equal(data.at(-1).type, 3, '訊息右鍵選單指令');
 });
 
 test('新增答案（自動建立卡包）、列出、修改、刪除', async (t) => {
@@ -258,4 +263,61 @@ test('匯出卡包與分頁', async (t) => {
   out = await run(handle, 'button', { customId: next });
   assert.match(out.updates[0].embeds[0].toJSON().footer.text, /第 2\/2 頁/);
   assert.match(out.updates[0].embeds[0].toJSON().description, /`A18` 答案18/);
+});
+
+test('訊息右鍵選單：把訊息內容新增為答案', async (t) => {
+  const { handle } = setup(t);
+  const msg = (content) => ({ content, cleanContent: content.replace('<@42>', '@阿明'), url: 'https://discord.com/channels/1001/9/8' });
+  const fromMessage = (content, opts = {}) => run(handle, 'message-command', {
+    command: MESSAGE_ANSWER_COMMAND, message: msg(content), ...opts,
+  });
+
+  let out = await fromMessage('  <@42> 的\n  滷肉飯  ');
+  assert.ok(!isEphemeral(out.replies[0]));
+  assert.match(text(out.replies[0]), /在「伺服器卡包」新增了 1 個答案：\n`A1` @阿明 的 滷肉飯/);
+  assert.match(text(out.replies[0]), /-# 來自 https:\/\/discord\.com\/channels\/1001\/9\/8/);
+
+  out = await fromMessage('@阿明 的 滷肉飯');
+  assert.match(text(out.replies[0]), /已有 `A1`/);
+
+  out = await fromMessage('');
+  assert.match(text(out.replies[0]), /沒有文字內容/);
+
+  // 編輯者身分組限制同樣適用
+  await run(handle, 'command', { user: ADMIN, command: 'config', sub: 'editor-role', options: { role: { id: '55' } } });
+  out = await fromMessage('臭豆腐');
+  assert.match(text(out.replies[0]), /只有 <@&55> 身分組/);
+});
+
+test('訊息右鍵選單：多卡包且沒有預設卡包時先選擇卡包', async (t) => {
+  const { store, handle } = setup(t);
+  const fromMessage = (content) => run(handle, 'message-command', {
+    command: MESSAGE_ANSWER_COMMAND, message: { content, url: 'https://discord.com/channels/1001/9/8' },
+  });
+  await run(handle, 'command', { user: ADMIN, command: 'config', sub: 'multi-pack', options: { enabled: true } });
+  let out = await fromMessage('珍珠奶茶');
+  assert.match(text(out.replies[0]), /還沒有任何卡包/);
+
+  await run(handle, 'command', { command: 'pack', sub: 'create', options: { name: '飲料' } });
+  await run(handle, 'command', { command: 'pack', sub: 'create', options: { name: '食物' } });
+  out = await fromMessage('珍珠奶茶');
+  assert.ok(isEphemeral(out.replies[0]));
+  const menu = out.replies[0].components[0].toJSON().components[0];
+  assert.deepEqual(menu.options.map((o) => o.label), ['飲料', '食物']);
+
+  const food = store.findPack(G, '食物');
+  out = await run(handle, 'select', { user: ADMIN, customId: menu.custom_id, values: [String(food.id)] });
+  assert.match(text(out.replies[0]), /只有執行指令的人/);
+  out = await run(handle, 'select', { customId: menu.custom_id, values: [String(food.id)] });
+  assert.match(text(out.updates[0]), /已選擇「食物」/);
+  assert.match(text(out.followUps[0]), /在「食物」新增了 1 個答案：\n`A1` 珍珠奶茶/);
+  assert.deepEqual(store.loadPack(food.id).answers, ['珍珠奶茶']);
+
+  out = await run(handle, 'select', { customId: menu.custom_id, values: [String(food.id)] });
+  assert.match(text(out.updates[0]), /過期/);
+
+  // 設定預設卡包後直接加入
+  await run(handle, 'command', { user: ADMIN, command: 'config', sub: 'default-pack', options: { pack: '食物' } });
+  out = await fromMessage('鹽酥雞');
+  assert.match(text(out.replies[0]), /在「食物」新增了 1 個答案/);
 });

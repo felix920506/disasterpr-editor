@@ -35,24 +35,32 @@ jobs:
             dist/*.dmg
             dist/*.zip
             dist/*.AppImage
-            dist/*.deb
           if-no-files-found: error
 
+  # 每個平台各自上傳到 Release：某個平台建置失敗時，其他平台的檔案仍會發布。
+  # 上傳另外放在只有這一步需要寫入權限的 job，建置過程（npm ci 等）不會拿到可寫入的 token。
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v')
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      # 該平台建置失敗時沒有 artifact，這一步會失敗並跳過上傳
       - uses: actions/download-artifact@v4
         with:
+          name: desktop-${{ matrix.os }}
           path: artifacts
-          merge-multiple: true
-      # Discord 機器人的 workflow 也會在同一個標籤建立 Release，已存在時改為上傳檔案
-      - name: 建立 GitHub Release
+      # 其他平台與 Discord 機器人的 workflow 也會在同一個標籤建立 Release，誰先執行都可以
+      - name: 上傳到 GitHub Release
         run: |
-          gh release create "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes ||
-            gh release upload "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --clobber
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes || true
+          fi
+          gh release upload "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --clobber
         env:
           GH_TOKEN: ${{ github.token }}

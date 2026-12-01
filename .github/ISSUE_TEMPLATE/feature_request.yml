@@ -1,0 +1,33 @@
+name: 功能建議
+description: 提出新功能或改善現有功能的想法
+title: "[建議] "
+labels: ["enhancement"]
+body:
+  - type: checkboxes
+    id: edition
+    attributes:
+      label: 相關的版本
+      description: 這個建議和哪些版本有關？（可複選）
+      options:
+        - label: 網頁版
+        - label: 桌面版
+        - label: Discord 機器人
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解決的問題
+      description: 目前使用上遇到什麼不方便的地方？
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: 希望的做法
+      description: 你希望這個功能怎麼運作？
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 其他資訊
+      description: 替代方案、參考範例或截圖等。

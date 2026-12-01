@@ -97,4 +97,4 @@ export function checkDataDirWritable(config) {
 }
 
 /** 回報問題的網址（GitHub Issues） */
-export const ISSUES_URL = 'https://github.com/felix920506/disasterpr-editor/issues/new';
+export const ISSUES_URL = 'https://github.com/felix920506/disasterpr-editor/issues/new/choose';

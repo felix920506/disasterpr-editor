@@ -242,6 +242,12 @@ test('匯入卡包檔案、遊戲設定檔，取代前需確認', async (t) => {
 
   out = await run(handle, 'command', { command: 'pack', sub: 'import', options: { text: '不是 JSON' } });
   assert.match(text(out.edits[0]), /❌ 不是有效的 JSON/);
+  assert.doesNotMatch(text(out.edits[0]), /file/, '短文字不顯示改用檔案的提示');
+
+  // 長度接近 Discord 上限的無效 JSON，多半是被截斷了
+  const truncated = serializePack({ ...src, answers: Array.from({ length: 400 }, (_, n) => `答案${n}`) }).slice(0, 1990);
+  out = await run(handle, 'command', { command: 'pack', sub: 'import', options: { text: truncated } });
+  assert.match(text(out.edits[0]), /❌ 不是有效的 JSON[\s\S]*`file` 選項上傳/);
 });
 
 test('匯出卡包與分頁', async (t) => {

@@ -43,6 +43,19 @@ import { joinLines, md, packFileName, parseItemRefs, refCode, styleName, timesta
 
 export const PAGE_SIZE = 15;
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+
+/** Discord 的訊息長度上限（一般、Nitro）與 slash 指令文字選項上限 */
+const DISCORD_TEXT_LIMITS = [2000, 4000, 6000];
+const NEAR_LIMIT_MARGIN = 200;
+
+export const PASTE_AS_FILE_HINT =
+  '內容較長時，Discord 可能會截斷文字或自動轉成附件。請把內容存成 .json 檔（或 .txt），改用 `file` 選項上傳匯入。';
+
+/** 文字長度是否接近 Discord 的長度上限（很可能被截斷） */
+export function nearDiscordLimit(text) {
+  const n = String(text).length;
+  return DISCORD_TEXT_LIMITS.some((limit) => n >= limit - NEAR_LIMIT_MARGIN && n <= limit);
+}
 const CONFIRM_TTL_MS = 10 * 60 * 1000;
 const COLOR = 0x1e7f7a;
 const EPHEMERAL = MessageFlags.Ephemeral;
@@ -254,7 +267,7 @@ export function createInteractionHandler(ctx) {
       requireEditor(i);
       await i.deferReply({ flags: EPHEMERAL });
       const text = await readImportText(i);
-      const { packs, notices } = parseImport(text);
+      const { packs, notices } = parseImportWithHint(text, !!i.options.getString('text'));
       const settings = store.getGuildSettings(i.guildId);
       const existing = store.listPacks(i.guildId);
       const mode = i.options.getString('mode') ??
@@ -332,6 +345,18 @@ export function createInteractionHandler(ctx) {
     }
     if (!res.ok) throw new UserError('無法下載附件，請稍後再試');
     return res.text();
+  }
+
+  /** 解析貼上的文字時，若長度接近 Discord 上限，提示改用檔案匯入 */
+  function parseImportWithHint(text, pasted) {
+    try {
+      return parseImport(text);
+    } catch (err) {
+      if (pasted && err instanceof CardPackError && nearDiscordLimit(text)) {
+        throw new CardPackError(`${err.message}\n💡 ${PASTE_AS_FILE_HINT}`, { cause: err });
+      }
+      throw err;
+    }
   }
 
   /** 解析卡包 JSON 或遊戲設定檔 */
@@ -731,6 +756,7 @@ export function createInteractionHandler(ctx) {
           value: [
             `${cmd('pack list')} 列出所有卡包　${cmd('pack info')} 資訊與檢查結果`,
             `${cmd('pack export')} 匯出，可貼到遊戲中匯入　${cmd('pack import')} 匯入卡包 JSON 或 settings.json`,
+            '-# 卡包內容較長時，貼上的文字可能被 Discord 截斷，請存成檔案後用 `file` 選項上傳',
             `${subs('pack', ['create', 'rename', 'delete', 'merge'])} 建立、改名、刪除、合併`,
             `${cmd('pack history')} 查看誰改了什麼`,
           ].join('\n'),

@@ -136,6 +136,7 @@ button, .button {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
   transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
 }
 button:hover, .button:hover { background: var(--surface-2); }

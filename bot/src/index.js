@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Client, Events, GatewayIntentBits } from 'discord.js';
-import { BOT_ROOT, IS_EXECUTABLE, checkDataDirWritable, loadConfig, loadEnvFile } from './config.js';
+import { BOT_ROOT, ISSUES_URL, IS_EXECUTABLE, checkDataDirWritable, loadConfig, loadEnvFile } from './config.js';
 import { openDatabase } from './db.js';
 import { GitSync, redact } from './git.js';
 import { createInteractionHandler } from './handlers.js';
@@ -100,6 +100,7 @@ async function main() {
   client.on(Events.Error, (err) => logger.error(err));
   client.once(Events.ClientReady, async (c) => {
     logger.log(`已登入為 ${c.user.tag}，加入了 ${c.guilds.cache.size} 個伺服器`);
+    logger.log(`遇到問題或有建議？請到 ${ISSUES_URL} 回報`);
     const guildId = config.commandGuildId ?? undefined;
     let registered = null;
     if (config.registerCommands) {

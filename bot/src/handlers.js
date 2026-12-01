@@ -36,6 +36,7 @@ import {
   itemRef,
   kindName,
 } from './store.js';
+import { ISSUES_URL } from './config.js';
 import { redact } from './git.js';
 import { MESSAGE_ANSWER_COMMAND } from './commands.js';
 import { joinLines, md, packFileName, parseItemRefs, refCode, styleName, timestamp } from './format.js';
@@ -756,7 +757,10 @@ export function createInteractionHandler(ctx) {
         ].join('\n'),
       });
     }
-    await i.reply({ embeds: [embed], flags: EPHEMERAL });
+    const links = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setLabel('回報問題').setStyle(ButtonStyle.Link).setURL(ISSUES_URL),
+    );
+    await i.reply({ embeds: [embed], components: [links], flags: EPHEMERAL });
   }
 
   const commandTable = {

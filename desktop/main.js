@@ -3,8 +3,10 @@
  *
  * 介面直接沿用網頁版（index.html、css、js、assets），透過 app:// 協定載入，
  * 讓 ES Module 與 Local Storage 都能正常運作。桌面版額外提供：
- * 經使用者同意後，自動尋找並讀取本機的遊戲設定檔（只讀取，不會寫入），
- * 以及從 GitHub Releases 檢查是否有新版本（只通知，不會自動下載或安裝）。
+ * - 經使用者同意後，自動尋找並讀取本機的遊戲設定檔（搜尋與讀取不會修改任何檔案）。
+ * - 使用者按下「儲存」並在系統對話框確認後，把編輯好的設定檔寫回原檔案或另存新檔；
+ *   覆寫前會先備份原檔。
+ * - 從 GitHub Releases 檢查是否有新版本（只通知，不會自動下載或安裝）。
  */
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron';
 import fs from 'node:fs/promises';
@@ -12,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findSettingsFiles, describePatterns } from './gamepaths.js';
 import { checkForUpdate, commitUrl, describeBuild } from '../js/update.js';
+import { currentMtime, writeSettingsFile } from './settingsfile.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCHEME = 'app';
@@ -59,7 +62,7 @@ async function ensureConsent(win) {
     message: '要允許編輯器搜尋並讀取《災難公關》的設定檔嗎？',
     detail:
       '編輯器會在以下位置尋找 settings.json，並讀取其中的卡包資料。' +
-      '只會讀取，不會修改或上傳任何檔案。\n\n' + locations,
+      '搜尋與讀取不會修改或上傳任何檔案；只有在你按下「儲存」並再次確認後，才會寫回設定檔。\n\n' + locations,
     buttons: ['允許', '不允許'],
     defaultId: 0,
     cancelId: 1,
@@ -89,6 +92,38 @@ async function readSettingsFile(file) {
 
 function senderWindow(event) {
   return BrowserWindow.fromWebContents(event.sender);
+}
+
+/** 覆寫前的備份位置（放在應用程式資料夾，不會弄亂遊戲資料夾） */
+const backupDir = () => path.join(app.getPath('userData'), 'backups');
+
+function saveResult(saved) {
+  allowedFiles.add(saved.path);
+  return { saved: true, ...saved };
+}
+
+/** 覆寫原本的設定檔前，以系統對話框再次確認 */
+async function confirmOverwrite(win, file, expectedMtimeMs) {
+  const mtime = await currentMtime(file);
+  const changed = mtime !== null && typeof expectedMtimeMs === 'number' && Math.abs(mtime - expectedMtimeMs) > 1;
+  const lines = [file, ''];
+  if (mtime === null) lines.push('這個位置目前沒有檔案，將會建立新的設定檔。');
+  if (changed) {
+    lines.push('⚠️ 這個檔案在編輯器讀取之後被修改過（可能是遊戲寫入的）。儲存會蓋掉那些變更；若要保留，請取消並先「重新讀取」。', '');
+  }
+  lines.push('請先關閉遊戲，否則遊戲結束時可能會把設定檔改回去。');
+  if (mtime !== null) lines.push(`原本的檔案會先備份到：${backupDir()}`);
+  const { response } = await dialog.showMessageBox(win, {
+    type: changed ? 'warning' : 'question',
+    title: '儲存設定檔',
+    message: '要把編輯結果寫入這個設定檔嗎？',
+    detail: lines.join('\n'),
+    buttons: ['儲存', '取消'],
+    defaultId: changed ? 1 : 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  return response === 0;
 }
 
 function registerIpc() {
@@ -145,6 +180,30 @@ function registerIpc() {
   });
 
   handle('desktop:check-update', () => checkUpdate());
+
+  // 寫回原本的設定檔：每次都以系統對話框確認，並先備份原檔
+  handle('desktop:save', async (event, file, text, expectedMtimeMs) => {
+    if (typeof file !== 'string' || !path.isAbsolute(file) || !/\.json$/i.test(file)) {
+      throw new Error('設定檔路徑不正確');
+    }
+    if (!(await confirmOverwrite(senderWindow(event), file, expectedMtimeMs))) return { saved: false };
+    return saveResult(await writeSettingsFile(file, text, { backupDir: backupDir() }));
+  });
+
+  // 另存新檔：由使用者在系統對話框選擇位置（覆寫既有檔案時由系統對話框確認，並先備份）
+  handle('desktop:save-as', async (event, text, defaultPath) => {
+    const def = typeof defaultPath === 'string' && path.isAbsolute(defaultPath)
+      ? defaultPath
+      : path.join(findDefaultDir(), typeof defaultPath === 'string' && defaultPath ? path.basename(defaultPath) : 'settings.json');
+    const { canceled, filePath } = await dialog.showSaveDialog(senderWindow(event), {
+      title: '另存設定檔',
+      defaultPath: def,
+      properties: ['showHiddenFiles', 'showOverwriteConfirmation', 'createDirectory'],
+      filters: [{ name: '遊戲設定檔', extensions: ['json'] }, { name: '所有檔案', extensions: ['*'] }],
+    });
+    if (canceled || !filePath) return { saved: false };
+    return saveResult(await writeSettingsFile(filePath, text, { backupDir: backupDir() }));
+  });
 
   handle('desktop:revoke', async () => {
     await saveConsent(false);

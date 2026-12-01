@@ -321,7 +321,7 @@
       <div id="settings-empty" class="dialog-section">
         <p class="hint">開啟遊戲的設定檔（<code>settings.json</code>）即可編輯其中的文字卡包欄位。設定檔裡的卡包會加入「我的卡包」，編輯完成後再回到這裡下載新的設定檔。卡包以外的遊戲設定會原樣保留。</p>
         <div id="desktop-settings" class="desktop-box" hidden>
-          <p class="hint">桌面版可以直接從電腦中找到遊戲的設定檔。按下「從電腦中尋找」後會先詢問你是否允許讀取；只會讀取，不會修改或上傳任何檔案。詳見<a href="https://github.com/felix920506/disasterpr-editor/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a>。</p>
+          <p class="hint">桌面版可以直接從電腦中找到遊戲的設定檔。按下「從電腦中尋找」後會先詢問你是否允許讀取；搜尋與讀取不會修改或上傳任何檔案。編輯完成後可以直接儲存回設定檔（每次儲存前都會再確認，並先備份原檔）。詳見<a href="https://github.com/felix920506/disasterpr-editor/blob/main/PRIVACY.md" target="_blank" rel="noopener">隱私權政策</a>。</p>
           <ul class="found-list" id="desktop-found" hidden></ul>
           <p class="field-error" id="desktop-error" role="alert" hidden></p>
           <div class="dialog-actions">
@@ -355,7 +355,8 @@
           <label><input type="radio" name="settings-style" value="escaped"> 新版（<code>\uXXXX</code>）</label>
           <label><input type="radio" name="settings-style" value="raw"> 舊版（原始字元）</label>
         </fieldset>
-        <p class="hint">替換遊戲的設定檔前，請先關閉遊戲並備份原本的設定檔。</p>
+        <p class="hint" id="settings-replace-hint">替換遊戲的設定檔前，請先關閉遊戲並備份原本的設定檔。</p>
+        <p class="hint" id="settings-save-hint" hidden>儲存前請先關閉遊戲，否則遊戲結束時可能會把設定檔改回去。覆寫前會自動備份原本的設定檔。</p>
         <div class="dialog-actions">
           <button type="button" id="settings-unload" class="danger">關閉設定檔</button>
           <label class="button">開啟其他設定檔<input type="file" id="settings-file-2" accept=".json,application/json,text/plain" hidden></label>
@@ -363,6 +364,8 @@
           <button value="close">關閉</button>
           <button type="button" id="settings-copy">複製內容</button>
           <button type="button" id="settings-download" class="primary">下載設定檔</button>
+          <button type="button" id="settings-save-as" hidden>另存新檔…</button>
+          <button type="button" id="settings-save" class="primary" hidden>儲存設定檔</button>
         </div>
       </div>
     </form>

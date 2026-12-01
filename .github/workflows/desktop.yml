@@ -1,8 +1,10 @@
 name: 建置桌面版
 
+# 推送到 main 只建置（成品可在 Actions 頁面下載）；推送 v* 標籤才上傳到 Release
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ['v*']
 
 permissions:

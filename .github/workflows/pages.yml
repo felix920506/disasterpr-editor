@@ -42,18 +42,12 @@ jobs:
       - run: npm ci
       - run: npm test
 
-  deploy:
-    # 手動執行時需選擇 v* 標籤才會部署
+  # 上傳與部署分成兩個 job（GitHub 官方範本的做法）：
+  # 在同一個 job 中，deploy-pages 有時會在剛上傳的 artifact 可被查到之前就查詢，導致找不到 artifact
+  build:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [test, bot-test]
     runs-on: ubuntu-latest
-    # 部署依序執行，不會中途被其他部署取消
-    concurrency:
-      group: pages-deploy
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - name: 準備網站檔案
@@ -64,5 +58,19 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+
+  deploy:
+    # 手動執行時需選擇 v* 標籤才會部署
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    # 部署依序執行，不會中途被其他部署取消
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4

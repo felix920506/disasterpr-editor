@@ -59,7 +59,10 @@ const $ = (id) => document.getElementById(id);
 const state = {
   library: createLibrary(),
   tab: 'questions',
-  /** 開啟中的遊戲設定檔：{ doc, fileName, filePath, slots: [{ entryId, enabled }] }（filePath 只有桌面版從電腦讀取時才有） */
+  /**
+   * 開啟中的遊戲設定檔：{ doc, fileName, filePath, mtimeMs, slots: [{ entryId, enabled }] }
+   * （filePath、mtimeMs 只有桌面版從電腦讀取或儲存時才有；mtimeMs 用來偵測檔案是否在讀取後被遊戲改過）
+   */
   settings: null,
   /** 目前編輯中的卡包 */
   get entry() {
@@ -1094,8 +1097,8 @@ function saveSettingsState() {
       storage.removeItem(STORAGE_SETTINGS);
       return;
     }
-    const { doc, fileName, filePath, slots } = state.settings;
-    storage.setItem(STORAGE_SETTINGS, JSON.stringify({ version: 1, text: doc.text, fileName, filePath, slots }));
+    const { doc, fileName, filePath, mtimeMs, slots } = state.settings;
+    storage.setItem(STORAGE_SETTINGS, JSON.stringify({ version: 1, text: doc.text, fileName, filePath, mtimeMs, slots }));
   } catch (err) {
     saveError = `無法儲存設定檔：${err.message}`;
     setSaveStatus('error');
@@ -1113,7 +1116,8 @@ function loadSettingsState() {
       return { entryId: typeof s?.entryId === 'string' ? s.entryId : null, enabled: Boolean(s?.enabled) };
     });
     const filePath = typeof saved.filePath === 'string' ? saved.filePath : null;
-    return { doc, fileName: saved.fileName || 'settings.json', filePath, slots };
+    const mtimeMs = filePath && typeof saved.mtimeMs === 'number' ? saved.mtimeMs : null;
+    return { doc, fileName: saved.fileName || 'settings.json', filePath, mtimeMs, slots };
   } catch {
     return null;
   }
@@ -1131,7 +1135,7 @@ function openSettings() {
 }
 
 /** 讀取設定檔文字，將其中的卡包加入卡包庫 */
-function loadSettingsText(text, fileName, { open = true, errorNode = null, filePath = null, confirmMessage = null } = {}) {
+function loadSettingsText(text, fileName, { open = true, errorNode = null, filePath = null, mtimeMs = null, confirmMessage = null } = {}) {
   let doc;
   try {
     doc = parseSettings(text);
@@ -1149,7 +1153,7 @@ function loadSettingsText(text, fileName, { open = true, errorNode = null, fileP
   if (!getActiveEntry(state.library) || !getEntry(state.library, state.library.activeId)) {
     state.library.activeId = slots.find((x) => x.entryId)?.entryId ?? null;
   }
-  state.settings = { doc, fileName, filePath, slots };
+  state.settings = { doc, fileName, filePath, mtimeMs: filePath ? mtimeMs : null, slots };
   saveSettingsState();
   resetFilters();
   renderAll();
@@ -1205,6 +1209,15 @@ function renderSettings() {
   const resolved = resolveSlots(state.library, doc, slots);
   $('settings-source').hidden = !(desktop && filePath);
   $('settings-source-path').textContent = filePath ?? '';
+  if (desktop) {
+    // 桌面版以「儲存」取代下載；沒有來源路徑時（例如貼上或拖放開啟）只能另存新檔
+    $('settings-download').hidden = true;
+    $('settings-replace-hint').hidden = true;
+    $('settings-save-hint').hidden = false;
+    $('settings-save').hidden = !filePath;
+    $('settings-save-as').hidden = false;
+    $('settings-save-as').classList.toggle('primary', !filePath);
+  }
   $('settings-info').textContent =
     `設定檔「${fileName}」：${doc.pages.length} 個文字卡包欄位。為每個欄位選擇要放入的卡包，勾選「啟用」的欄位會在遊戲中使用。` +
     (doc.imagePageCount ? `圖片卡包（${doc.imagePageCount} 個欄位）目前無法編輯，會原樣保留。` : '');
@@ -1485,6 +1498,9 @@ function updateMulti() {
   if (warning) showError($('multi-error'), warning);
   $('multi-copy').disabled = !ready;
   $('multi-download').disabled = !ready;
+  $('multi-download').textContent = desktop && mode === 'settings'
+    ? (state.settings?.filePath ? '儲存設定檔' : '另存設定檔…')
+    : '下載檔案';
 }
 
 /** 產生匯出內容；放入設定檔時會套用新的欄位對應 */
@@ -1533,6 +1549,10 @@ function multiRun(action) {
 
 function downloadMulti() {
   multiRun((out) => {
+    if (desktop && out.kind === 'settings') {
+      desktopSave(out.text, { saveAs: !state.settings?.filePath }).then((ok) => ok && $('dlg-multi').close());
+      return;
+    }
     downloadText(out.text, out.fileName);
     toast(out.kind === 'settings'
       ? '已下載設定檔，請關閉遊戲後替換原本的設定檔'
@@ -1601,7 +1621,7 @@ async function desktopLoad(read, { confirmMessage } = {}) {
   }
   if (!file) return false;
   $('desktop-found').hidden = true;
-  return loadSettingsText(file.text, file.name, { filePath: file.path, errorNode, confirmMessage });
+  return loadSettingsText(file.text, file.name, { filePath: file.path, mtimeMs: file.mtimeMs, errorNode, confirmMessage });
 }
 
 /** Electron 會在錯誤訊息前加上 "Error invoking remote method …: Error: " */
@@ -1666,6 +1686,50 @@ async function desktopReload() {
   if (ok) toast('已重新讀取設定檔');
 }
 
+/**
+ * 桌面版：把設定檔內容寫回原檔案（saveAs 為 true 或沒有來源路徑時另存新檔）。
+ * 主程序會以系統對話框確認、偵測檔案是否被遊戲改過，並在覆寫前備份原檔。
+ * @returns {Promise<boolean>} 是否已儲存
+ */
+async function desktopSave(text, { saveAs = false } = {}) {
+  if (!desktop || !state.settings) return false;
+  const { filePath, fileName, mtimeMs } = state.settings;
+  let result;
+  try {
+    result = saveAs || !filePath
+      ? await desktop.saveSettingsAs(text, filePath ?? fileName)
+      : await desktop.saveSettings(filePath, text, mtimeMs);
+  } catch (err) {
+    toast(`無法儲存設定檔：${cleanIpcError(err)}`);
+    return false;
+  }
+  if (!result?.saved) return false;
+  // 儲存後以寫入的內容作為新的基準，之後的輸出與「重新讀取」都以這個檔案為準
+  try {
+    state.settings.doc = parseSettings(text);
+  } catch { /* 內容由 buildSettings 產生，主程序也驗證過，理論上不會失敗 */ }
+  Object.assign(state.settings, { filePath: result.path, fileName: result.name, mtimeMs: result.mtimeMs });
+  saveSettingsState();
+  if ($('dlg-settings').open) renderSettings();
+  const message = `已儲存到「${result.name}」` + (result.backupPath ? '，原本的檔案已備份' : '');
+  toast(message, result.backupPath
+    ? { label: '顯示備份', run: () => desktop.revealSettings(result.backupPath) }
+    : undefined);
+  return true;
+}
+
+function saveSettingsToDisk(saveAs) {
+  if (!state.settings || !confirmSettingsErrors()) return;
+  let text;
+  try {
+    text = settingsOutput();
+  } catch (err) {
+    toast(`無法產生設定檔：${err.message}`);
+    return;
+  }
+  desktopSave(text, { saveAs });
+}
+
 /** 網頁版在電腦上開啟時判斷為桌面用戶（排除手機、平板，包含回報為 Mac 的 iPad） */
 function isDesktopBrowser() {
   const uaData = navigator.userAgentData;
@@ -1698,6 +1762,8 @@ function initDesktop() {
     renderDesktopSettings();
   });
   $('settings-reload').addEventListener('click', desktopReload);
+  $('settings-save').addEventListener('click', () => saveSettingsToDisk(false));
+  $('settings-save-as').addEventListener('click', () => saveSettingsToDisk(true));
   $('settings-reveal').addEventListener('click', () => {
     if (state.settings?.filePath) desktop.revealSettings(state.settings.filePath);
   });

@@ -437,7 +437,7 @@ export function createInteractionHandler(ctx) {
   }
 
   /** 新增項目並回覆結果 */
-  async function addAndReply(i, packRef, kind, items, parseErrors = [], { source = null } = {}) {
+  async function addAndReply(i, packRef, kind, items, parseErrors = [], { source = null, multipleHint = false } = {}) {
     const actor = actorOf(i);
     // 選單等已回應過的互動改用 followUp
     const send = (p) => (i.replied || i.deferred ? i.followUp(p) : i.reply(p));
@@ -457,7 +457,10 @@ export function createInteractionHandler(ctx) {
     await send(joinLines(
       `✅ **${md(actor.name, 32)}** 在「${md(r.pack.label)}」新增了 ${r.added.length} 個${noun}：`,
       lines,
-      source ? `-# 來自 ${source}` : '',
+      [
+        source ? `-# 來自 ${source}` : '',
+        multipleHint ? `-# 要一次新增多個，可用 ${cmd(`${kind} add`)} 並選擇 \`multiple: True\`，在對話框中每行輸入一個` : '',
+      ].filter(Boolean).join('\n'),
     ));
   }
 
@@ -549,9 +552,10 @@ export function createInteractionHandler(ctx) {
       async add(i) {
         requireEditor(i);
         const text = i.options.getString('text');
+        const multiple = i.options.getBoolean('multiple') ?? false;
         const ref = packOpt(i);
-        if (text) {
-          await addAndReply(i, ref, kind, [parseOne(text)]);
+        if (text && !multiple) {
+          await addAndReply(i, ref, kind, [parseOne(text)], [], { multipleHint: true });
           return;
         }
         let packId = 0; // 0：送出時再決定（單一卡包模式下還沒有卡包時自動建立）
@@ -562,9 +566,9 @@ export function createInteractionHandler(ctx) {
         }
         await i.showModal(textModal(
           `md:add:${kind[0]}:${packId}`,
-          `新增${noun}`,
-          kind === ItemKind.ANSWER ? '每行一個答案' : '每行一個題目，用 ___ 表示填答處',
-          '',
+          `一次新增多個${noun}`,
+          kind === ItemKind.ANSWER ? '每行一個答案，可一次貼上多行' : '每行一個題目，用 ___ 表示填答處',
+          text ?? '',
           kind === ItemKind.ANSWER ? '貓咪\n一台會飛的車' : '今天的___要感謝___。\n___是誰的錯？',
         ));
       },
@@ -738,7 +742,7 @@ export function createInteractionHandler(ctx) {
         {
           name: '答案',
           value: [
-            `${cmd('answer add')} 新增（不填內容時開啟對話框，可一次貼上多行，每行一個）`,
+            `${cmd('answer add')} 新增一個（填 \`text\`），或選 \`multiple: True\` 開啟對話框，一次貼上多行、每行一個`,
             `${cmd('answer list')} 列出與搜尋`,
             `${cmd('answer edit')} 修改　${cmd('answer remove')} 刪除（可一次刪除多個，如 \`A3, A5, 7-9\`）`,
             '對訊息按右鍵（手機版長按）→「應用程式」→「新增為答案」：把訊息文字直接加入卡包',
@@ -747,7 +751,7 @@ export function createInteractionHandler(ctx) {
         {
           name: '題目',
           value: [
-            `${subs('question', ['add', 'list', 'edit', 'remove'])}`,
+            `${subs('question', ['add', 'list', 'edit', 'remove'])}（\`add\` 同樣可選 \`multiple: True\` 一次新增多個）`,
             '用 `___`（三個底線）表示填答處，每題 1～2 個，例如 `今天的___要感謝___。`',
           ].join('\n'),
         },

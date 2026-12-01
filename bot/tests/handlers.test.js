@@ -93,6 +93,7 @@ test('新增答案（自動建立卡包）、列出、修改、刪除', async (t
   assert.ok(!isEphemeral(out.replies[0]), '修改結果公開顯示');
   assert.match(text(out.replies[0]), /\*\*Bob\*\* 在「伺服器卡包」新增了 1 個答案/);
   assert.match(text(out.replies[0]), /`A1` 貓咪/);
+  assert.match(text(out.replies[0]), /multiple: True/, '單筆新增時提示一次新增多個的方式');
 
   out = await run(handle, 'command', { command: 'answer', sub: 'add', options: { text: ' 貓咪 @everyone ' } });
   assert.ok(isEphemeral(out.replies[0]));
@@ -137,6 +138,14 @@ test('對話框：一次新增多行、帶入目前內容修改', async (t) => {
   assert.match(msg, /第 4 行/);
 
   const pack = store.resolvePack(G);
+  out = await run(handle, 'command', { command: 'answer', sub: 'add', options: { multiple: true } });
+  assert.equal(out.modal.custom_id, `md:add:a:${pack.id}`, 'multiple 明確開啟對話框');
+  assert.match(out.modal.title, /一次新增多個答案/);
+  assert.deepEqual(out.replies, [], '只開啟對話框，不直接新增');
+
+  out = await run(handle, 'command', { command: 'answer', sub: 'add', options: { multiple: true, text: '貓咪' } });
+  assert.equal(out.modal.components[0].components[0].value, '貓咪', '同時填 text 時帶入對話框');
+
   out = await run(handle, 'command', { command: 'question', sub: 'edit', options: { item: 'Q2' } });
   assert.equal(out.modal.custom_id, `md:edit:q:${pack.id}:2`);
   assert.equal(out.modal.components[0].components[0].value, '___是誰的錯？');

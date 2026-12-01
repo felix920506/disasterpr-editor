@@ -153,6 +153,10 @@ export const commands = [
       .addStringOption((o) => o.setName('style').setDescription('格式').setRequired(true).addChoices(...styleChoices)))
     .addSubcommand((s) => s.setName('backup').setDescription('立即重新寫出 JSON 備份並同步到 Git')),
 
+  guildOnly(new SlashCommandBuilder())
+    .setName('help')
+    .setDescription('查看機器人的使用說明與目前伺服器的設定'),
+
   guildOnly(new ContextMenuCommandBuilder())
     .setName(MESSAGE_ANSWER_COMMAND)
     .setType(ApplicationCommandType.Message),

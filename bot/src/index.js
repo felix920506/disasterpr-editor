@@ -93,18 +93,28 @@ async function main() {
     // 卡包內容可能包含 @everyone 等文字，一律不觸發提及
     allowedMentions: { parse: [] },
   });
-  const handle = createInteractionHandler({ store, mirror, git, logger });
+  // 指令名稱 → ID，用於在說明中顯示可點擊的指令
+  const commandIds = new Map();
+  const handle = createInteractionHandler({ store, mirror, git, logger, commandIds });
   client.on(Events.InteractionCreate, handle);
   client.on(Events.Error, (err) => logger.error(err));
   client.once(Events.ClientReady, async (c) => {
     logger.log(`已登入為 ${c.user.tag}，加入了 ${c.guilds.cache.size} 個伺服器`);
+    const guildId = config.commandGuildId ?? undefined;
+    let registered = null;
     if (config.registerCommands) {
       try {
-        await c.application.commands.set(commandData(), config.commandGuildId ?? undefined);
+        registered = await c.application.commands.set(commandData(), guildId);
         logger.log(config.commandGuildId ? `已註冊指令到伺服器 ${config.commandGuildId}` : '已註冊全域指令');
       } catch (err) {
         logger.error(`註冊指令失敗：${err.message}`);
       }
+    }
+    try {
+      registered ??= await c.application.commands.fetch({ guildId });
+      for (const command of registered.values()) commandIds.set(command.name, command.id);
+    } catch (err) {
+      logger.warn(`無法取得指令 ID：${err.message}`);
     }
   });
 

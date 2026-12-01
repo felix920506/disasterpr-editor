@@ -1,5 +1,5 @@
 /**
- * Discord 互動（slash 指令、自動完成、按鈕、對話框）處理。
+ * Discord 互動（slash 指令、訊息右鍵選單、自動完成、按鈕、選單、對話框）處理。
  */
 import { randomUUID } from 'node:crypto';
 import {
@@ -11,6 +11,7 @@ import {
   MessageFlags,
   ModalBuilder,
   PermissionFlagsBits,
+  StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
 } from 'discord.js';
@@ -36,6 +37,7 @@ import {
   kindName,
 } from './store.js';
 import { redact } from './git.js';
+import { MESSAGE_ANSWER_COMMAND } from './commands.js';
 import { joinLines, md, packFileName, parseItemRefs, refCode, styleName, timestamp } from './format.js';
 
 export const PAGE_SIZE = 15;
@@ -45,6 +47,18 @@ const COLOR = 0x1e7f7a;
 const EPHEMERAL = MessageFlags.Ephemeral;
 
 const KIND_BY_LETTER = { a: ItemKind.ANSWER, q: ItemKind.QUESTION };
+
+/**
+ * 取出訊息的文字內容作為答案：提及換成名稱、自訂表情換成 :名稱:，換行與連續空白合併為一個空格。
+ * @param {import('discord.js').Message} message
+ */
+export function messageAnswerText(message) {
+  let text = message?.content ?? '';
+  try {
+    text = message.cleanContent ?? text;
+  } catch { /* 頻道資料不完整時使用原始內容 */ }
+  return text.replace(/\s+/g, ' ').trim();
+}
 
 /** 執行指令的人（用於紀錄） */
 export function actorOf(interaction) {
@@ -397,8 +411,10 @@ export function createInteractionHandler(ctx) {
   }
 
   /** 新增項目並回覆結果 */
-  async function addAndReply(i, packRef, kind, items, parseErrors = []) {
+  async function addAndReply(i, packRef, kind, items, parseErrors = [], { source = null } = {}) {
     const actor = actorOf(i);
+    // 選單等已回應過的互動改用 followUp
+    const send = (p) => (i.replied || i.deferred ? i.followUp(p) : i.reply(p));
     const meta = store.resolvePack(i.guildId, packRef, { createIfMissing: true, actor });
     const r = store.addItems(i.guildId, meta.id, kind, items, actor);
     const noun = kindName(kind);
@@ -409,10 +425,80 @@ export function createInteractionHandler(ctx) {
       ...parseErrors.map((e) => `⚠️ 第 ${e.line} 行「${md(e.text, 40)}」：${e.message}`),
     ];
     if (!r.added.length) {
-      await i.reply({ content: joinLines(`沒有新增任何${noun}：`, lines), flags: EPHEMERAL });
+      await send({ content: joinLines(`沒有新增任何${noun}：`, lines), flags: EPHEMERAL });
       return;
     }
-    await i.reply(joinLines(`✅ **${md(actor.name, 32)}** 在「${md(r.pack.label)}」新增了 ${r.added.length} 個${noun}：`, lines));
+    await send(joinLines(
+      `✅ **${md(actor.name, 32)}** 在「${md(r.pack.label)}」新增了 ${r.added.length} 個${noun}：`,
+      lines,
+      source ? `-# 來自 ${source}` : '',
+    ));
+  }
+
+  /* -------------------------------------------------------------- */
+  /* 訊息右鍵選單：新增為答案                                        */
+  /* -------------------------------------------------------------- */
+
+  async function answerFromMessage(i) {
+    requireEditor(i);
+    const message = i.targetMessage;
+    const text = messageAnswerText(message);
+    if (!text) throw new UserError('這則訊息沒有文字內容可以新增為答案');
+    const source = message.url ?? null;
+
+    // 單一卡包、已設定預設卡包、或只有一個卡包時直接新增；有多個卡包且沒有預設卡包時讓操作者選擇
+    let packs = [];
+    try {
+      store.resolvePack(i.guildId);
+    } catch (err) {
+      if (!(err instanceof UserError)) throw err;
+      packs = store.listPacks(i.guildId);
+      // 還沒有卡包時交給 addAndReply：單一卡包模式會自動建立，多卡包模式會說明如何建立
+    }
+    if (packs.length > 1) {
+      const token = savePending({ action: 'add-answer', guildId: i.guildId, userId: i.user.id, text, source });
+      const menu = new StringSelectMenuBuilder()
+        .setCustomId(`ps:${token}`)
+        .setPlaceholder('選擇要加入的卡包')
+        .addOptions(packs.slice(0, 25).map((p) => ({
+          label: clip(p.label, 100),
+          description: `${p.answers} 個答案、${p.questions} 個題目`,
+          value: String(p.id),
+        })));
+      await i.reply({
+        content: joinLines(`要把這個答案加入哪個卡包？\n> ${md(text, 300)}`, packs.length > 25
+          ? ['-# 只列出前 25 個卡包；管理員可以用 /config default-pack 設定預設卡包'] : []),
+        components: [new ActionRowBuilder().addComponents(menu)],
+        flags: EPHEMERAL,
+      });
+      return;
+    }
+    await addAndReply(i, null, ItemKind.ANSWER, [text], [], { source });
+  }
+
+  async function onSelect(i) {
+    const [type, token] = i.customId.split(':');
+    if (type !== 'ps') return;
+    const entry = await takePending(i, token);
+    if (!entry) return;
+    requireEditor(i);
+    const meta = store.getPack(i.guildId, Number(i.values[0]));
+    if (!meta) throw new UserError('找不到指定的卡包，可能已被刪除');
+    await i.update({ content: `已選擇「${md(meta.label)}」。`, components: [] });
+    await addAndReply(i, String(meta.id), ItemKind.ANSWER, [entry.text], [], { source: entry.source });
+  }
+
+  /** 取出待確認的操作；過期或不是本人時回應並回傳 null */
+  async function takePending(i, token) {
+    const entry = pending.get(token);
+    if (!entry || entry.expires < Date.now() || entry.guildId !== i.guildId) {
+      pending.delete(token);
+      await i.update({ content: '這個操作已經過期，請重新執行指令。', components: [] });
+      return null;
+    }
+    if (entry.userId !== i.user.id) throw new UserError('只有執行指令的人可以操作');
+    pending.delete(token);
+    return entry;
   }
 
   function textModal(customId, title, label, value = '', placeholder = '') {
@@ -757,8 +843,13 @@ export function createInteractionHandler(ctx) {
         if (!handler) throw new UserError('未知的指令');
         if (i.commandName === 'config') requireManager(i);
         await handler(i);
+      } else if (i.isMessageContextMenuCommand?.()) {
+        if (i.commandName !== MESSAGE_ANSWER_COMMAND) throw new UserError('未知的指令');
+        await answerFromMessage(i);
       } else if (i.isButton()) {
         await onButton(i);
+      } else if (i.isStringSelectMenu?.()) {
+        await onSelect(i);
       } else if (i.isModalSubmit()) {
         await onModal(i);
       }

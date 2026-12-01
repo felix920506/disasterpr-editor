@@ -7,7 +7,7 @@
   "description": "災難公關卡包編輯器",
   "main": "desktop/main.js",
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test tests/*.test.js",
     "start": "python3 -m http.server 8000",
     "desktop": "electron .",
     "dist": "electron-builder",

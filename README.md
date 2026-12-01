@@ -90,17 +90,17 @@ Windows 與 Linux 的位置是依 Unity 的 `persistentDataPath` 慣例推得，
 
 #### macOS：第一次開啟
 
-桌面版沒有 Apple 的簽章與公證，從網路下載後 macOS 會加上「隔離」標記（quarantine），第一次開啟時可能顯示「無法打開，因為無法驗證開發者」或「已損毀，無法打開。你應該將它丟到垃圾桶」。請先把 `DisasterPR Editor.app` 從 `.dmg` 拖到「應用程式」資料夾，再用以下任一種方式開啟：
+桌面版沒有 Apple 的簽章與公證，從網路下載後 macOS 會加上「隔離」標記（quarantine），開啟時會顯示「「DisasterPR Editor」已損毀，無法打開。你應該將它丟到垃圾桶」。App 並沒有損壞；這時「系統設定 → 隱私權與安全性」的「強制打開」與右鍵 →「打開」都無法開啟，必須移除隔離標記：
 
-- **移除隔離標記（建議）**：開啟「終端機」，執行
+1. 把 `DisasterPR Editor.app` 從 `.dmg` 拖到「應用程式」資料夾。
+2. 開啟「終端機」，執行
 
-  ```sh
-  xattr -dr com.apple.quarantine "/Applications/DisasterPR Editor.app"
-  ```
+   ```sh
+   xattr -dr com.apple.quarantine "/Applications/DisasterPR Editor.app"
+   ```
 
-  之後就能直接點兩下開啟。若 App 放在其他位置，請改成實際路徑（可以輸入 `xattr -dr com.apple.quarantine ` 後把 App 拖進終端機視窗）。出現「已損毀」訊息時只能用這個方法。
-- **系統設定**：先點兩下開啟一次並關閉警告，到「系統設定 → 隱私權與安全性」，在下方找到關於此 App 的訊息，按「強制打開」（Open Anyway），輸入密碼後再按「打開」。
-- macOS 14 以前的版本也可以對 App 按右鍵 →「打開」，在對話框中再按「打開」。
+   若 App 放在其他位置，請改成實際路徑（可以輸入 `xattr -dr com.apple.quarantine ` 後把 App 拖進終端機視窗）。
+3. 之後就能直接點兩下開啟。
 
 每次下載新版本後都需要重新操作一次。
 

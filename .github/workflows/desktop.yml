@@ -24,3 +24,5 @@ jobs:
     uses: ./.github/workflows/desktop-platform.yml
     with:
       os: ${{ matrix.os }}
+    # 讓 macOS 建置可以讀取簽章與公證用的 secrets
+    secrets: inherit

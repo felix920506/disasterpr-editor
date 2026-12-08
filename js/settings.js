@@ -9,6 +9,9 @@
  * 為避免改變遊戲的其他設定（例如 0.0 這類數字格式），輸出時只會替換
  * deckShelfData 與 selectedCustomDeckIndices 兩個欄位的原始文字，其他內容逐字元保留。
  * 圖片卡包（imageDeckShelfData）目前不支援編輯，會原樣保留。
+ *
+ * Steam 工作坊卡包的啟用狀態記錄在 selectedCommunity*FileIds（工作坊物品 ID 陣列），
+ * 目前只讀取、不會修改。
  */
 import {
   CardPackError,
@@ -24,6 +27,12 @@ import { addPack, getEntry } from './library.js';
 export const DECK_SHELF_KEY = 'deckShelfData';
 export const IMAGE_DECK_SHELF_KEY = 'imageDeckShelfData';
 export const SELECTED_DECKS_KEY = 'selectedCustomDeckIndices';
+/** 啟用的工作坊卡包：整體、文字卡、圖片卡 */
+export const COMMUNITY_KEYS = Object.freeze({
+  all: 'selectedCommunityFileIds',
+  general: 'selectedCommunityGeneralFileIds',
+  image: 'selectedCommunityImageFileIds',
+});
 
 /* ------------------------------------------------------------------ */
 /* JSON 原始文字掃描                                                   */
@@ -157,7 +166,7 @@ function normalizePage(page, index) {
 /**
  * 解析遊戲設定檔文字。
  * @param {string} text
- * @returns {{text: string, data: object, shelf: object, pages: object[], selected: number[], inputStyle: string, imagePageCount: number, imageContentCount: number}}
+ * @returns {{text: string, data: object, shelf: object, pages: object[], selected: number[], inputStyle: string, imagePageCount: number, imageContentCount: number, community: {all: string[], general: string[], image: string[]}}}
  * @throws {CardPackError}
  */
 export function parseSettings(text) {
@@ -173,7 +182,7 @@ export function parseSettings(text) {
     throw new CardPackError(`找不到 ${DECK_SHELF_KEY} 欄位，看起來不是遊戲設定檔`);
   }
   // 確認可掃描（理論上合法 JSON 一定可以）
-  scanTopLevelMembers(clean);
+  const members = scanTopLevelMembers(clean);
 
   const shelf = parseShelf(data[DECK_SHELF_KEY], DECK_SHELF_KEY);
   const pages = shelf.pages.map(normalizePage);
@@ -203,7 +212,32 @@ export function parseSettings(text) {
     inputStyle: detectInputStyle(clean),
     imagePageCount,
     imageContentCount,
+    community: parseCommunitySelection(clean, members),
   };
+}
+
+/**
+ * 讀取啟用的工作坊卡包 ID。ID 可能超過 JavaScript 的安全整數範圍，因此直接從原始文字取出，以字串表示。
+ * @returns {{all: string[], general: string[], image: string[]}}
+ */
+export function parseCommunitySelection(text, members = scanTopLevelMembers(text)) {
+  const out = {};
+  for (const [name, key] of Object.entries(COMMUNITY_KEYS)) {
+    const span = members.get(key);
+    const raw = span ? text.slice(span.start, span.end) : '';
+    out[name] = raw.startsWith('[')
+      ? [...new Set([...raw.matchAll(/"?(\d+)"?/g)].map((m) => m[1].replace(/^0+(?=\d)/, '')))]
+      : [];
+  }
+  return out;
+}
+
+/** 工作坊卡包在設定檔中的啟用狀態 */
+export function communityStatus(doc, fileId) {
+  const id = String(fileId);
+  const c = doc?.community;
+  if (!c) return null;
+  return { enabled: c.all.includes(id), general: c.general.includes(id), image: c.image.includes(id) };
 }
 
 /* ------------------------------------------------------------------ */

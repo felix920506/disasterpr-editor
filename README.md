@@ -22,6 +22,7 @@
 | 圖片卡包 | ⏳ 尚未支援（匯入時會原樣保留圖片內容，但無法編輯） |
 | 遊戲設定檔 `settings.json`（文字卡包欄位） | ✅ 支援 |
 | 桌面版：經同意後自動尋找並讀取本機的遊戲設定檔 | ✅ 支援（Windows／macOS／Linux） |
+| 桌面版：讀取 Steam 工作坊訂閱的卡包並顯示啟用狀態 | ✅ 支援（只讀，可複製到我的卡包） |
 
 匯入時新舊兩種格式都可以讀取，並會顯示偵測到的格式；匯出時可選擇新版或舊版，選擇會記在瀏覽器中。
 
@@ -70,6 +71,8 @@
 - 找到一個設定檔時直接讀取；找到多個時（例如多個 CrossOver 容器）依修改時間列出，由使用者選擇。找不到時可按「自行選擇檔案…」。
 - 只會讀取，不會修改或上傳。編輯完成後一樣用「下載設定檔」另存，再自行替換原檔。
 - 從電腦讀取的設定檔會記住來源路徑，可在對話框中「重新讀取」（例如在遊戲中改過設定後）或「在資料夾中顯示」。
+- 按頂端的「工作坊卡包」可列出在 Steam 工作坊訂閱的卡包（與設定檔共用同一個同意）。編輯器會從 Steam 的 `libraryfolders.vdf` 找出所有遊戲庫，讀取 `<遊戲庫>/steamapps/workshop/content/2976890/<ID>/pack.json`；CrossOver／Wine 容器中的 Windows 路徑會透過 `dosdevices` 對應回本機路徑，Windows 則從登錄檔讀取 Steam 位置。找不到時可按「自行選擇資料夾…」（會記住，取消同意時一併忘記）。
+- 工作坊卡包只能讀取。開啟設定檔後會依 `selectedCommunityFileIds` 標示哪些卡包已在遊戲中啟用；要修改時按「複製到我的卡包」建立一份一般卡包。下載設定檔時，工作坊卡包的啟用狀態原樣保留。
 - 主程序只允許介面讀取「搜尋到的」或「使用者在系統對話框中親自選擇的」檔案。
 
 網頁版在電腦（Windows／macOS／Linux）的瀏覽器開啟時，頁面上方會顯示一則提示，連到最新的 GitHub Release 下載桌面版；按「不再顯示」後記在 Local Storage（`disasterpr-editor:desktop-hint-dismissed`）。手機與平板不會顯示。
@@ -102,10 +105,12 @@ css/style.css       樣式（支援深色模式）
 js/cardpack.js      核心業務邏輯：單一卡包的解析、驗證、輸出（不依賴 DOM）
 js/library.js       多卡包管理與儲存（不依賴 DOM，儲存空間可替換）
 js/settings.js      遊戲設定檔的解析與輸出（不依賴 DOM）
+js/workshop.js      工作坊卡包（pack.json）轉換為一般卡包（不依賴 DOM）
 js/app.js           編輯器介面
 desktop/main.js     桌面版主程序（app:// 協定載入網頁介面、讀取設定檔的同意與 IPC）
 desktop/preload.cjs 桌面版預載腳本（提供 window.desktop）
 desktop/gamepaths.js 尋找遊戲設定檔位置（不依賴 Electron）
+desktop/workshop.js 尋找並讀取 Steam 工作坊卡包（不依賴 Electron）
 build/icon.png      桌面版圖示
 bot/                Discord 機器人（見 bot/README.md）
 tests/              核心邏輯的單元測試（node:test）
@@ -172,7 +177,7 @@ pages[2] = packToPage(myPack);                      // 將卡包放入第 3 個�
 const text = buildSettings(doc, { pages, selected: [0, 2] }); // 其他設定逐字元保留
 ```
 
-主要 API：`parseSettings`、`buildSettings`、`pageToPack`、`packToPage`、`isEmptyPage`、`emptyPage`、`linkSettingsToLibrary`（將設定檔卡包加入卡包庫）、`resolveSlots`（依欄位對應產生輸出內容）、`assignPacksToSlots`（將多個卡包依序放入欄位，`AssignMode.REPLACE`／`AssignMode.FILL`）、`scanTopLevelMembers`、`unescapeNonAscii`。
+主要 API：`parseSettings`、`buildSettings`、`pageToPack`、`packToPage`、`isEmptyPage`、`emptyPage`、`linkSettingsToLibrary`（將設定檔卡包加入卡包庫）、`resolveSlots`（依欄位對應產生輸出內容）、`assignPacksToSlots`（將多個卡包依序放入欄位，`AssignMode.REPLACE`／`AssignMode.FILL`）、`scanTopLevelMembers`、`unescapeNonAscii`、`parseCommunitySelection`／`communityStatus`（工作坊卡包啟用清單，ID 以字串表示避免失去精度）。
 
 未知欄位（包含圖片卡包內容）會原樣保留，匯出時接在已知欄位之後，因此「匯入 → 不修改 → 匯出」會得到與原文完全相同的內容。
 

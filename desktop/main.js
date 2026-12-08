@@ -3,13 +3,15 @@
  *
  * 介面直接沿用網頁版（index.html、css、js、assets），透過 app:// 協定載入，
  * 讓 ES Module 與 Local Storage 都能正常運作。桌面版額外提供：
- * 經使用者同意後，自動尋找並讀取本機的遊戲設定檔（只讀取，不會寫入）。
+ * 經使用者同意後，自動尋找並讀取本機的遊戲設定檔與 Steam 工作坊卡包（只讀取，不會寫入）。
  */
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findSettingsFiles, describePatterns } from './gamepaths.js';
+import { findWorkshopDirs, readWorkshopDir, readWorkshopDirs, describeWorkshopLocations, parseRegQuery } from './workshop.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCHEME = 'app';
@@ -50,13 +52,13 @@ async function saveConsent(value) {
 /** 詢問使用者是否允許搜尋並讀取遊戲設定檔；已記住同意時直接回傳 true */
 async function ensureConsent(win) {
   if (await loadConsent()) return true;
-  const locations = describePatterns().map((x) => `・${x.label}：${x.path}`).join('\n');
+  const locations = [...describePatterns(), ...describeWorkshopLocations()].map((x) => `・${x.label}：${x.path}`).join('\n');
   const { response, checkboxChecked } = await dialog.showMessageBox(win, {
     type: 'question',
     title: '讀取遊戲設定檔',
-    message: '要允許編輯器搜尋並讀取《災難公關》的設定檔嗎？',
+    message: '要允許編輯器搜尋並讀取《災難公關》的設定檔與工作坊卡包嗎？',
     detail:
-      '編輯器會在以下位置尋找 settings.json，並讀取其中的卡包資料。' +
+      '編輯器會在以下位置尋找 settings.json 與 Steam 工作坊訂閱的卡包（pack.json），並讀取其中的卡包資料。' +
       '只會讀取，不會修改或上傳任何檔案。\n\n' + locations,
     buttons: ['允許', '不允許'],
     defaultId: 0,
@@ -68,6 +70,68 @@ async function ensureConsent(win) {
   if (response !== 0) return false;
   if (checkboxChecked) await saveConsent(true);
   return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Steam 工作坊                                                        */
+/* ------------------------------------------------------------------ */
+
+/** 使用者自行選擇的工作坊資料夾（選擇即視為同意讀取，會記住） */
+const workshopDirsFile = () => path.join(app.getPath('userData'), 'workshop-dirs.json');
+
+async function loadChosenWorkshopDirs() {
+  try {
+    const dirs = JSON.parse(await fs.readFile(workshopDirsFile(), 'utf8')).dirs;
+    return Array.isArray(dirs) ? dirs.filter((d) => typeof d === 'string' && path.isAbsolute(d)) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveChosenWorkshopDirs(dirs) {
+  await fs.mkdir(path.dirname(workshopDirsFile()), { recursive: true });
+  await fs.writeFile(workshopDirsFile(), JSON.stringify({ dirs }));
+}
+
+/** Windows：從登錄檔讀取 Steam 的安裝位置 */
+function windowsSteamPath() {
+  if (process.platform !== 'win32') return null;
+  for (const [key, name] of [['HKCU\\Software\\Valve\\Steam', 'SteamPath'], ['HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam', 'InstallPath']]) {
+    try {
+      const out = execFileSync('reg', ['query', key, '/v', name], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+      const value = parseRegQuery(out, name);
+      if (value) return value;
+    } catch { /* 沒有這個登錄機碼 */ }
+  }
+  return null;
+}
+
+/** 讀取到的工作坊卡包；介面只能透過 fileId 要求在資料夾中顯示這些卡包 */
+const workshopItems = new Map();
+
+/** 整理成介面需要的資料（不包含主程序以外用不到的資訊） */
+function workshopResult(dirs, items) {
+  workshopItems.clear();
+  for (const item of items) if (item.fileId) workshopItems.set(item.fileId, item);
+  return {
+    consent: true,
+    dirs,
+    items: items.map(({ fileId, dir, mtimeMs, data, error }) => ({ fileId, dir, mtimeMs, data, error })),
+  };
+}
+
+async function scanWorkshop() {
+  const settingsFiles = [...allowedFiles, ...findSettingsFiles().map((f) => f.path)];
+  const found = findWorkshopDirs({ settingsFiles, windowsSteamPath });
+  const chosen = (await loadChosenWorkshopDirs()).map((p) => ({ label: '自行選擇', path: p }));
+  const dirs = [...found, ...chosen.filter((c) => !found.some((f) => f.path === c.path))];
+  return workshopResult(dirs, readWorkshopDirs(dirs.map((d) => d.path)));
+}
+
+/** 只讀取使用者自行選擇過的資料夾（未同意自動搜尋時） */
+async function readChosenWorkshop() {
+  const dirs = (await loadChosenWorkshopDirs()).map((p) => ({ label: '自行選擇', path: p }));
+  return workshopResult(dirs, readWorkshopDirs(dirs.map((d) => d.path)));
 }
 
 /* ------------------------------------------------------------------ */
@@ -141,8 +205,36 @@ function registerIpc() {
     return readSettingsFile(filePaths[0]);
   });
 
+  // 搜尋並讀取 Steam 工作坊卡包：需要使用者同意（與設定檔共用）
+  handle('desktop:workshop', async (event) => {
+    if (!(await ensureConsent(senderWindow(event)))) return { ...(await readChosenWorkshop()), consent: false };
+    return scanWorkshop();
+  });
+
+  // 使用者在系統對話框中親自選擇工作坊資料夾，視為同意讀取該資料夾
+  handle('desktop:workshop-choose', async (event) => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(senderWindow(event), {
+      title: '選擇 Steam 工作坊資料夾（workshop/content/2976890）',
+      defaultPath: app.getPath('home'),
+      properties: ['openDirectory', 'showHiddenFiles'],
+    });
+    if (canceled || !filePaths[0]) return null;
+    const dir = filePaths[0];
+    if (!readWorkshopDir(dir).length) throw new Error('這個資料夾中找不到工作坊卡包（pack.json）');
+    const chosen = await loadChosenWorkshopDirs();
+    if (!chosen.includes(dir)) await saveChosenWorkshopDirs([...chosen, dir]);
+    // 已同意時一併搜尋其他位置；未同意時只讀取選擇的資料夾
+    return (await loadConsent()) ? scanWorkshop() : readChosenWorkshop();
+  });
+
+  handle('desktop:workshop-reveal', async (_event, fileId) => {
+    const item = typeof fileId === 'string' ? workshopItems.get(fileId) : null;
+    if (item) shell.showItemInFolder(item.packPath);
+  });
+
   handle('desktop:revoke', async () => {
     await saveConsent(false);
+    await fs.rm(workshopDirsFile(), { force: true });
     return true;
   });
 

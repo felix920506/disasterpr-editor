@@ -47,7 +47,11 @@ import {
   isEmptyPage,
   assignPacksToSlots,
   AssignMode,
+  communityStatus,
+  pageContentKey,
+  packToPage,
 } from './settings.js';
+import { workshopInfo, workshopToPack } from './workshop.js';
 
 const STORAGE_LEGACY_DRAFT = 'disasterpr-editor:draft';
 const STORAGE_STYLE = 'disasterpr-editor:output-style';
@@ -1243,9 +1247,27 @@ function renderSettings() {
   }));
 
   const warn = $('settings-warn');
-  const enabledCount = resolved.selected.length;
+  const enabledCount = resolved.selected.length + (doc.community?.all.length ?? 0);
   warn.hidden = enabledCount > 0;
   warn.textContent = enabledCount ? '' : '目前沒有任何啟用的文字卡包欄位。';
+  renderCommunitySummary(doc);
+}
+
+/** 設定檔中啟用的工作坊卡包（目前只顯示，不能在這裡切換） */
+function renderCommunitySummary(doc) {
+  const ids = doc.community?.all ?? [];
+  $('settings-community').hidden = !ids.length && !desktop;
+  $('settings-community-open').hidden = !desktop;
+  if (!ids.length) {
+    $('settings-community-text').textContent = '這個設定檔沒有啟用任何 Steam 工作坊卡包。';
+    return;
+  }
+  const names = ids.map((id) => {
+    const item = workshop?.items.find((x) => x.fileId === id);
+    return item?.info.title ? `「${item.info.title}」` : `ID ${id}`;
+  });
+  $('settings-community-text').textContent =
+    `已啟用 ${ids.length} 個 Steam 工作坊卡包：${names.join('、')}。工作坊卡包只能讀取，下載設定檔時啟用狀態會原樣保留。`;
 }
 
 function onSlotChange(e) {
@@ -1666,6 +1688,167 @@ async function desktopReload() {
   if (ok) toast('已重新讀取設定檔');
 }
 
+/* ------------------------------------------------------------------ */
+/* 桌面版：Steam 工作坊卡包（只讀）                                    */
+/* ------------------------------------------------------------------ */
+
+/** 讀取到的工作坊卡包：{ consent, dirs: [{ label, path }], items: [{ fileId, dir, mtimeMs, data, error, info }] } */
+let workshop = null;
+
+function setWorkshop(result) {
+  workshop = {
+    consent: Boolean(result.consent),
+    dirs: result.dirs ?? [],
+    items: (result.items ?? [])
+      .map((item) => ({ ...item, info: workshopInfo(item.data, item.fileId) }))
+      .sort((a, b) => (a.info.title || a.fileId).localeCompare(b.info.title || b.fileId, 'zh-Hant')),
+  };
+}
+
+async function workshopLoad(request) {
+  const errorNode = $('workshop-error');
+  showError(errorNode, null);
+  $('workshop-status').textContent = '搜尋中…';
+  for (const id of ['workshop-refresh', 'workshop-choose']) $(id).disabled = true;
+  try {
+    const result = await request();
+    if (result) setWorkshop(result);
+  } catch (err) {
+    showError(errorNode, `讀取工作坊卡包時發生錯誤：${cleanIpcError(err)}`);
+  } finally {
+    for (const id of ['workshop-refresh', 'workshop-choose']) $(id).disabled = false;
+  }
+  renderDesktopSettings();
+  renderWorkshop();
+  if ($('dlg-settings').open && state.settings) renderSettings();
+}
+
+function openWorkshop() {
+  if ($('dlg-settings').open) $('dlg-settings').close();
+  renderWorkshop();
+  if (!$('dlg-workshop').open) $('dlg-workshop').showModal();
+  if (!workshop) workshopLoad(() => desktop.findWorkshop());
+}
+
+/** 我的卡包中與工作坊卡包內容相同（名稱、題目、答案皆相同）的卡包 */
+function findWorkshopCopy(pack) {
+  const key = pageContentKey(packToPage(pack));
+  return state.library.entries.find((e) => pageContentKey(packToPage(e.pack)) === key) ?? null;
+}
+
+function workshopStatusText() {
+  const { items, dirs, consent } = workshop;
+  if (!dirs.length) {
+    return consent
+      ? '找不到 Steam 工作坊資料夾。請確認已在 Steam 訂閱卡包並啟動過遊戲，或按「自行選擇資料夾…」手動指定（位於 Steam 遊戲庫的 steamapps/workshop/content/2976890）。'
+      : '你沒有允許讀取，因此沒有搜尋任何資料夾。也可以按「自行選擇資料夾…」手動指定工作坊資料夾。';
+  }
+  if (!items.length) return '找到工作坊資料夾，但其中沒有卡包。';
+  let text = `共 ${items.length} 個工作坊卡包。`;
+  if (state.settings) {
+    const enabled = items.filter((x) => communityStatus(state.settings.doc, x.fileId)?.enabled).length;
+    text += `其中 ${enabled} 個在目前開啟的設定檔「${state.settings.fileName}」中啟用。`;
+    const missing = state.settings.doc.community.all.filter((id) => !items.some((x) => x.fileId === id));
+    if (missing.length) text += `設定檔中另有 ${missing.length} 個啟用的卡包沒有在電腦中找到（ID ${missing.join('、')}），可能已取消訂閱或尚未下載。`;
+  } else {
+    text += '開啟遊戲設定檔後可以看到哪些卡包已在遊戲中啟用。';
+  }
+  return text;
+}
+
+function workshopItemNode(item) {
+  const { info } = item;
+  const title = el('p', { class: 'workshop-title' }, info.title || '（未命名）');
+  const status = state.settings ? communityStatus(state.settings.doc, item.fileId) : null;
+  if (status) {
+    title.append(el('span', { class: `tag${status.enabled ? ' on' : ''}`, textContent: status.enabled ? '已啟用' : '未啟用' }));
+  }
+
+  let converted = null;
+  let convertError = item.error ?? null;
+  if (!convertError) {
+    try {
+      converted = workshopToPack(item.data);
+    } catch (err) {
+      convertError = err.message;
+    }
+  }
+
+  const parts = [`${info.questions} 題・${info.answers} 答`];
+  if (info.imageQuestions || info.imageAnswers) parts.push(`圖片 ${info.imageQuestions} 題・${info.imageAnswers} 答（無法編輯）`);
+  if (item.fileId) parts.push(`ID ${item.fileId}`);
+  if (item.mtimeMs) parts.push(`更新於 ${formatTime(item.mtimeMs)}`);
+  const meta = el('p', { class: 'workshop-meta' }, parts.join('・'));
+  if (info.tags.length) meta.append(el('br'), `標籤：${info.tags.join('、')}`);
+  if (convertError) meta.append(el('br'), el('span', { class: 'err', textContent: `無法讀取：${convertError}` }));
+
+  const copy = converted ? findWorkshopCopy(converted.pack) : null;
+  const actions = el('div', { class: 'workshop-actions' },
+    el('button', {
+      type: 'button',
+      class: copy ? '' : 'primary',
+      textContent: copy ? '開啟已複製的卡包' : '複製到我的卡包',
+      disabled: !converted,
+      dataset: { workshopCopy: item.fileId },
+    }),
+    el('button', { type: 'button', textContent: '在資料夾中顯示', disabled: !item.fileId, dataset: { workshopReveal: item.fileId } }),
+  );
+
+  const li = el('li', { class: 'workshop-item' }, title, meta, actions);
+  if (info.description) li.append(el('details', {}, el('summary', {}, '說明'), el('p', { textContent: info.description })));
+  return li;
+}
+
+function renderWorkshop() {
+  const list = $('workshop-list');
+  if (!workshop) {
+    list.replaceChildren();
+    $('workshop-dirs').hidden = true;
+    $('workshop-status').textContent = '';
+    return;
+  }
+  $('workshop-status').textContent = workshopStatusText();
+  list.replaceChildren(...workshop.items.map(workshopItemNode));
+  $('workshop-dirs').hidden = !workshop.dirs.length;
+  $('workshop-dir-list').replaceChildren(...workshop.dirs.map((d) =>
+    el('li', {}, `${d.label}：`, el('code', {}, d.path))));
+}
+
+function onWorkshopClick(e) {
+  const copyBtn = e.target.closest('[data-workshop-copy]');
+  const revealBtn = e.target.closest('[data-workshop-reveal]');
+  if (revealBtn) {
+    desktop.revealWorkshop(revealBtn.dataset.workshopReveal);
+    return;
+  }
+  if (!copyBtn || !workshop) return;
+  const item = workshop.items.find((x) => x.fileId === copyBtn.dataset.workshopCopy);
+  if (!item) return;
+  let result;
+  try {
+    result = workshopToPack(item.data);
+  } catch (err) {
+    toast(`無法複製：${err.message}`);
+    return;
+  }
+  const existing = findWorkshopCopy(result.pack);
+  $('dlg-workshop').close();
+  if (existing) {
+    switchPack(existing.id);
+    return;
+  }
+  dropPristinePlaceholder();
+  addPack(state.library, result.pack);
+  resetFilters();
+  renderAll();
+  saveNow();
+  const lines = [`已將工作坊卡包「${packDisplayName(result.pack)}」複製到我的卡包：${result.pack.questions.length} 個題目、${result.pack.answers.length} 個答案。修改這份副本不會影響工作坊中的原卡包。`];
+  if (result.pack.imageAnswers.length || result.pack.imageQuestions.length) {
+    lines.push('此卡包含有圖片內容，目前無法編輯，匯出時會原樣保留。');
+  }
+  notice(lines);
+}
+
 /** 網頁版在電腦上開啟時判斷為桌面用戶（排除手機、平板，包含回報為 Mac 的 iPad） */
 function isDesktopBrowser() {
   const uaData = navigator.userAgentData;
@@ -1694,10 +1877,17 @@ function initDesktop() {
   $('desktop-choose').addEventListener('click', () => desktopLoad(() => desktop.chooseSettings()));
   $('desktop-revoke').addEventListener('click', async () => {
     await desktop.revokeConsent();
+    workshop = null;
     toast('已取消記住的同意，下次搜尋時會再次詢問');
     renderDesktopSettings();
   });
   $('settings-reload').addEventListener('click', desktopReload);
+  $('btn-workshop').hidden = false;
+  $('btn-workshop').addEventListener('click', openWorkshop);
+  $('settings-community-open').addEventListener('click', openWorkshop);
+  $('workshop-list').addEventListener('click', onWorkshopClick);
+  $('workshop-refresh').addEventListener('click', () => workshopLoad(() => desktop.findWorkshop()));
+  $('workshop-choose').addEventListener('click', () => workshopLoad(() => desktop.chooseWorkshop()));
   $('settings-reveal').addEventListener('click', () => {
     if (state.settings?.filePath) desktop.revealSettings(state.settings.filePath);
   });

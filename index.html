@@ -21,6 +21,7 @@
     </div>
     <nav class="actions">
       <button type="button" id="btn-settings">遊戲設定檔</button>
+      <button type="button" id="btn-workshop" hidden>工作坊卡包</button>
       <button type="button" id="btn-import">匯入卡包</button>
       <button type="button" id="btn-export-multi">匯出多個卡包</button>
       <button type="button" id="btn-export" class="primary">匯出此卡包</button>
@@ -332,6 +333,10 @@
         </p>
         <ol class="slot-list" id="slot-list"></ol>
         <div class="settings-warn" id="settings-warn" role="alert" hidden></div>
+        <p class="hint community-summary" id="settings-community" hidden>
+          <span id="settings-community-text"></span>
+          <button type="button" id="settings-community-open" hidden>查看工作坊卡包</button>
+        </p>
         <fieldset class="style-choice">
           <legend>輸出格式</legend>
           <label><input type="radio" name="settings-style" value="escaped"> 新版（<code>\uXXXX</code>）</label>
@@ -346,6 +351,27 @@
           <button type="button" id="settings-copy">複製內容</button>
           <button type="button" id="settings-download" class="primary">下載設定檔</button>
         </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Steam 工作坊卡包（桌面版，只讀） -->
+  <dialog id="dlg-workshop" class="wide" aria-labelledby="dlg-workshop-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-workshop-title">Steam 工作坊卡包</h2>
+      <p class="hint">這裡列出你在 Steam 工作坊訂閱的卡包。這些檔案由 Steam 管理，編輯器只會讀取、不會修改；想要修改時，請按「複製到我的卡包」建立一份自己的卡包。</p>
+      <p class="hint" id="workshop-status"></p>
+      <p class="field-error" id="workshop-error" role="alert" hidden></p>
+      <ul class="workshop-list" id="workshop-list"></ul>
+      <details class="workshop-dirs" id="workshop-dirs" hidden>
+        <summary>讀取的資料夾</summary>
+        <ul id="workshop-dir-list"></ul>
+      </details>
+      <div class="dialog-actions">
+        <button type="button" id="workshop-refresh">重新搜尋</button>
+        <button type="button" id="workshop-choose">自行選擇資料夾…</button>
+        <span class="spacer"></span>
+        <button value="close" class="primary">關閉</button>
       </div>
     </form>
   </dialog>

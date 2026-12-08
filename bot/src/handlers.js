@@ -36,12 +36,26 @@ import {
   itemRef,
   kindName,
 } from './store.js';
+import { ISSUES_URL, PRIVACY_URL } from './config.js';
 import { redact } from './git.js';
 import { MESSAGE_ANSWER_COMMAND } from './commands.js';
 import { joinLines, md, packFileName, parseItemRefs, refCode, styleName, timestamp } from './format.js';
 
 export const PAGE_SIZE = 15;
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+
+/** Discord 的訊息長度上限（一般、Nitro）與 slash 指令文字選項上限 */
+const DISCORD_TEXT_LIMITS = [2000, 4000, 6000];
+const NEAR_LIMIT_MARGIN = 200;
+
+export const PASTE_AS_FILE_HINT =
+  '內容較長時，Discord 可能會截斷文字或自動轉成附件。請把內容存成 .json 檔（或 .txt），改用 `file` 選項上傳匯入。';
+
+/** 文字長度是否接近 Discord 的長度上限（很可能被截斷） */
+export function nearDiscordLimit(text) {
+  const n = String(text).length;
+  return DISCORD_TEXT_LIMITS.some((limit) => n >= limit - NEAR_LIMIT_MARGIN && n <= limit);
+}
 const CONFIRM_TTL_MS = 10 * 60 * 1000;
 const COLOR = 0x1e7f7a;
 const EPHEMERAL = MessageFlags.Ephemeral;
@@ -253,7 +267,7 @@ export function createInteractionHandler(ctx) {
       requireEditor(i);
       await i.deferReply({ flags: EPHEMERAL });
       const text = await readImportText(i);
-      const { packs, notices } = parseImport(text);
+      const { packs, notices } = parseImportWithHint(text, !!i.options.getString('text'));
       const settings = store.getGuildSettings(i.guildId);
       const existing = store.listPacks(i.guildId);
       const mode = i.options.getString('mode') ??
@@ -331,6 +345,18 @@ export function createInteractionHandler(ctx) {
     }
     if (!res.ok) throw new UserError('無法下載附件，請稍後再試');
     return res.text();
+  }
+
+  /** 解析貼上的文字時，若長度接近 Discord 上限，提示改用檔案匯入 */
+  function parseImportWithHint(text, pasted) {
+    try {
+      return parseImport(text);
+    } catch (err) {
+      if (pasted && err instanceof CardPackError && nearDiscordLimit(text)) {
+        throw new CardPackError(`${err.message}\n💡 ${PASTE_AS_FILE_HINT}`, { cause: err });
+      }
+      throw err;
+    }
   }
 
   /** 解析卡包 JSON 或遊戲設定檔 */
@@ -411,7 +437,7 @@ export function createInteractionHandler(ctx) {
   }
 
   /** 新增項目並回覆結果 */
-  async function addAndReply(i, packRef, kind, items, parseErrors = [], { source = null } = {}) {
+  async function addAndReply(i, packRef, kind, items, parseErrors = [], { source = null, multipleHint = false } = {}) {
     const actor = actorOf(i);
     // 選單等已回應過的互動改用 followUp
     const send = (p) => (i.replied || i.deferred ? i.followUp(p) : i.reply(p));
@@ -431,7 +457,10 @@ export function createInteractionHandler(ctx) {
     await send(joinLines(
       `✅ **${md(actor.name, 32)}** 在「${md(r.pack.label)}」新增了 ${r.added.length} 個${noun}：`,
       lines,
-      source ? `-# 來自 ${source}` : '',
+      [
+        source ? `-# 來自 ${source}` : '',
+        multipleHint ? `-# 要一次新增多個，可用 ${cmd(`${kind} add`)} 並選擇 \`multiple: True\`，在對話框中每行輸入一個` : '',
+      ].filter(Boolean).join('\n'),
     ));
   }
 
@@ -523,9 +552,10 @@ export function createInteractionHandler(ctx) {
       async add(i) {
         requireEditor(i);
         const text = i.options.getString('text');
+        const multiple = i.options.getBoolean('multiple') ?? false;
         const ref = packOpt(i);
-        if (text) {
-          await addAndReply(i, ref, kind, [parseOne(text)]);
+        if (text && !multiple) {
+          await addAndReply(i, ref, kind, [parseOne(text)], [], { multipleHint: true });
           return;
         }
         let packId = 0; // 0：送出時再決定（單一卡包模式下還沒有卡包時自動建立）
@@ -536,9 +566,9 @@ export function createInteractionHandler(ctx) {
         }
         await i.showModal(textModal(
           `md:add:${kind[0]}:${packId}`,
-          `新增${noun}`,
-          kind === ItemKind.ANSWER ? '每行一個答案' : '每行一個題目，用 ___ 表示填答處',
-          '',
+          `一次新增多個${noun}`,
+          kind === ItemKind.ANSWER ? '每行一個答案，可一次貼上多行' : '每行一個題目，用 ___ 表示填答處',
+          text ?? '',
           kind === ItemKind.ANSWER ? '貓咪\n一台會飛的車' : '今天的___要感謝___。\n___是誰的錯？',
         ));
       },
@@ -712,7 +742,7 @@ export function createInteractionHandler(ctx) {
         {
           name: '答案',
           value: [
-            `${cmd('answer add')} 新增（不填內容時開啟對話框，可一次貼上多行，每行一個）`,
+            `${cmd('answer add')} 新增一個（填 \`text\`），或選 \`multiple: True\` 開啟對話框，一次貼上多行、每行一個`,
             `${cmd('answer list')} 列出與搜尋`,
             `${cmd('answer edit')} 修改　${cmd('answer remove')} 刪除（可一次刪除多個，如 \`A3, A5, 7-9\`）`,
             '對訊息按右鍵（手機版長按）→「應用程式」→「新增為答案」：把訊息文字直接加入卡包',
@@ -721,7 +751,7 @@ export function createInteractionHandler(ctx) {
         {
           name: '題目',
           value: [
-            `${subs('question', ['add', 'list', 'edit', 'remove'])}`,
+            `${subs('question', ['add', 'list', 'edit', 'remove'])}（\`add\` 同樣可選 \`multiple: True\` 一次新增多個）`,
             '用 `___`（三個底線）表示填答處，每題 1～2 個，例如 `今天的___要感謝___。`',
           ].join('\n'),
         },
@@ -730,6 +760,7 @@ export function createInteractionHandler(ctx) {
           value: [
             `${cmd('pack list')} 列出所有卡包　${cmd('pack info')} 資訊與檢查結果`,
             `${cmd('pack export')} 匯出，可貼到遊戲中匯入　${cmd('pack import')} 匯入卡包 JSON 或 settings.json`,
+            '-# 卡包內容較長時，貼上的文字可能被 Discord 截斷，請存成檔案後用 `file` 選項上傳',
             `${subs('pack', ['create', 'rename', 'delete', 'merge'])} 建立、改名、刪除、合併`,
             `${cmd('pack history')} 查看誰改了什麼`,
           ].join('\n'),
@@ -756,7 +787,11 @@ export function createInteractionHandler(ctx) {
         ].join('\n'),
       });
     }
-    await i.reply({ embeds: [embed], flags: EPHEMERAL });
+    const links = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setLabel('回報問題').setStyle(ButtonStyle.Link).setURL(ISSUES_URL),
+      new ButtonBuilder().setLabel('隱私權政策').setStyle(ButtonStyle.Link).setURL(PRIVACY_URL),
+    );
+    await i.reply({ embeds: [embed], components: [links], flags: EPHEMERAL });
   }
 
   const commandTable = {

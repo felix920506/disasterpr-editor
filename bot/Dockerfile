@@ -8,12 +8,17 @@ FROM node:24-alpine
 RUN apk add --no-cache git openssh-client su-exec
 
 WORKDIR /app
-COPY js/cardpack.js js/settings.js js/library.js ./js/
+COPY js/cardpack.js js/settings.js js/library.js js/update.js ./js/
 
 WORKDIR /app/bot
 COPY bot/package.json bot/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY bot/src ./src
+
+# 版本號由 CI 在建置時填入（scripts/build-version.mjs）：標籤為正式版本（例如 0.1.3），其他為開發版本 0.0.0-dev-<commit>。
+# 未設定或為開發版本時，啟動時會提示正在使用開發版本，並且不檢查更新。
+ARG BOT_VERSION=""
+ENV BOT_VERSION=${BOT_VERSION} BOT_DISTRIBUTION=docker
 
 COPY --chmod=755 bot/docker-entrypoint.sh /usr/local/bin/bot-entrypoint.sh
 

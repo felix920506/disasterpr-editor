@@ -218,3 +218,61 @@ test('diffHunks 與 formatDiff 產生類似 diff -u 的文字', () => {
   ].join('\n'));
   assert.match(cp.formatDiff(cp.diffPacks(a, a)), /內容相同/);
 });
+
+/* 修復被其他軟體改動過的 JSON */
+
+test('修復被換成表情符號的 :[（通訊軟體改動）', () => {
+  const mangled = ESCAPED.replace('"answers":[', '"answers"\u{1F641}');
+  assert.throws(() => JSON.parse(mangled));
+  const r = cp.parsePack(mangled);
+  assert.equal(r.repaired, true);
+  assert.equal(r.inputStyle, 'escaped');
+  assert.deepEqual(r.pack, cp.parsePack(ESCAPED).pack);
+  assert.match(r.notices[0], /已自動修復/);
+  assert.match(r.notices[0], /:\[/);
+});
+
+test('修復多處表情符號與附帶的變化選擇符', () => {
+  const mangled = RAW.replaceAll('":[', '"\u2639\uFE0F');
+  const r = cp.parsePack(mangled);
+  assert.equal(r.repaired, true);
+  assert.deepEqual(r.pack, cp.parsePack(RAW).pack);
+  assert.match(r.notices[0], /4 處/);
+});
+
+test('修復 :{ 與 :3 等其他可能的組合', () => {
+  const src = '{"label":"x","createdAt":3,"answers":[],"questions":[],"extra":{"a":1}}';
+  const mangled = src.replace(':3', '\u{1F63A}').replace('"extra":{', '"extra"\u{1F641}');
+  const r = cp.parsePack(mangled);
+  assert.equal(r.pack.createdAt, 3);
+  assert.equal(cp.serializePack(r.pack), cp.serializePack(cp.parsePack(src).pack));
+});
+
+test('修復字串以外的智慧型引號', () => {
+  const r = cp.parsePack('{\u201Clabel\u201D:\u201Cx\u201D,"answers":["a"]}');
+  assert.equal(r.repaired, true);
+  assert.equal(r.pack.label, 'x');
+  assert.deepEqual(r.pack.answers, ['a']);
+});
+
+test('不修改卡片文字中的表情符號與智慧型引號', () => {
+  const r = cp.parsePack('{"label":"x\u{1F641}","answers"\u{1F641}"\u201C\u5f15\u201D"]}');
+  assert.equal(r.pack.label, 'x\u{1F641}');
+  assert.deepEqual(r.pack.answers, ['\u201C\u5f15\u201D']);
+});
+
+test('合法 JSON 不會被修復', () => {
+  const r = cp.parsePack(RAW);
+  assert.equal(r.repaired, false);
+  assert.equal(cp.repairMangledJSON(RAW), null);
+});
+
+test('可停用修復', () => {
+  const mangled = ESCAPED.replace('"answers":[', '"answers"\u{1F641}');
+  assert.throws(() => cp.parsePack(mangled, { repair: false }), /不是有效的 JSON/);
+});
+
+test('無法修復時回報原本的錯誤', () => {
+  assert.throws(() => cp.parsePack('{"label":"x","answers"\u{1F641}"a"'), /不是有效的 JSON/);
+  assert.equal(cp.repairMangledJSON('{"a":1'), null);
+});

@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Client, Events, GatewayIntentBits } from 'discord.js';
-import { BOT_ROOT, IS_EXECUTABLE, checkDataDirWritable, loadConfig, loadEnvFile } from './config.js';
+import { BOT_ROOT, DISTRIBUTION, ISSUES_URL, IS_EXECUTABLE, checkDataDirWritable, loadConfig, loadEnvFile } from './config.js';
 import { openDatabase } from './db.js';
 import { GitSync, redact } from './git.js';
 import { createInteractionHandler } from './handlers.js';
@@ -17,6 +17,8 @@ import { JsonMirror } from './mirror.js';
 import { restoreFromBackup, runRestore } from './restore.js';
 import { PackStore } from './store.js';
 import { commandData } from './commands.js';
+import { devBuildWarning, startUpdateChecks } from './update.js';
+import { BUILD } from './version.js';
 
 const time = () => new Date().toISOString();
 const logger = {
@@ -46,6 +48,8 @@ async function main() {
     return;
   }
 
+  logger.log(`災難公關卡包機器人 ${BUILD.label}`);
+  if (BUILD.dev) logger.warn(devBuildWarning(BUILD, DISTRIBUTION));
   checkDataDirWritable(config);
 
   // 1. Git（必須在寫入備份之前初始化，才能在新主機上從遠端取回備份）
@@ -95,11 +99,18 @@ async function main() {
   });
   // 指令名稱 → ID，用於在說明中顯示可點擊的指令
   const commandIds = new Map();
+  let updates = null;
   const handle = createInteractionHandler({ store, mirror, git, logger, commandIds });
   client.on(Events.InteractionCreate, handle);
   client.on(Events.Error, (err) => logger.error(err));
   client.once(Events.ClientReady, async (c) => {
     logger.log(`已登入為 ${c.user.tag}，加入了 ${c.guilds.cache.size} 個伺服器`);
+    logger.log(`遇到問題或有建議？請到 ${ISSUES_URL} 回報`);
+    // UPDATE_CHECK=false 時不檢查；重新連線時 ClientReady 不會再觸發，但仍避免重複啟動
+    // 開發版本沒有可以比較的版本號，不檢查
+    if (config.updateCheck && !BUILD.dev && !updates) {
+      updates = startUpdateChecks({ version: BUILD.version, distribution: DISTRIBUTION, logger });
+    }
     const guildId = config.commandGuildId ?? undefined;
     let registered = null;
     if (config.registerCommands) {
@@ -123,6 +134,7 @@ async function main() {
     if (stopping) return;
     stopping = true;
     logger.log(`收到 ${signal}，正在關閉…`);
+    updates?.stop();
     if (git) {
       try {
         await git.flush();

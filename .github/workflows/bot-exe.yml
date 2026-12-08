@@ -10,6 +10,8 @@ on:
       - js/cardpack.js
       - js/settings.js
       - js/library.js
+      - js/update.js
+      - scripts/build-version.mjs
       - .github/workflows/bot-exe.yml
   workflow_dispatch:
 
@@ -32,7 +34,20 @@ jobs:
           cache-dependency-path: bot/package-lock.json
       - run: npm ci
       - run: npm test
+      # 版本號在建置時填入：推送 v* 標籤時為標籤的版本號，其他建置為開發版本 0.0.0-dev-<commit>
+      - name: 決定版本號
+        id: version
+        shell: bash
+        run: |
+          version=$(node ../scripts/build-version.mjs)
+          echo "版本號：$version"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+        env:
+          # PR 使用 PR 分支最新的 commit，而不是 GitHub 產生的合併 commit
+          BUILD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       - run: npm run build:exe
+        env:
+          BOT_VERSION: ${{ steps.version.outputs.value }}
 
       - name: 測試執行檔
         shell: pwsh

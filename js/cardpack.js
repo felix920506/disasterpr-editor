@@ -122,6 +122,142 @@ export function detectInputStyle(text) {
   return InputStyle.ASCII;
 }
 
+/* ------------------------------------------------------------------ */
+/* 修復被其他軟體改動過的 JSON                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 部分通訊軟體會把文字表情（例如 `:[`）自動換成表情符號，讓 JSON 無法解析。
+ * 在字串以外的位置，合法 JSON 只會出現 `{}[]:,"`、空白、數字與 true/false/null，
+ * 所以出現在那裡的表情符號一定是被改動過的，可以安全地換回去。
+ *
+ * 每個表情符號對應「可能的原始文字」，只列出能出現在 JSON 結構中的組合
+ * （例如 `:(` 不可能是合法 JSON，所以不列）。
+ */
+const FROWN = [':[', ':{'];
+const EMOTICON_CANDIDATES = new Map([
+  ['\u{1F641}', FROWN], // 🙁
+  ['☹', FROWN], // ☹
+  ['\u{1F61E}', FROWN], // 😞
+  ['\u{1F61F}', FROWN], // 😟
+  ['\u{1F626}', FROWN], // 😦
+  ['\u{1F615}', FROWN], // 😕
+  ['\u{1F63A}', [':3']], // 😺
+  ['\u{1F62E}', [':0']], // 😮
+  ['\u{1F62F}', [':0']], // 😯
+]);
+/** 不在對照表中的表情符號，依序嘗試這些原始文字 */
+const FALLBACK_CANDIDATES = [':[', ':{', ':3', ':0'];
+/** 智慧型引號（字串以外的位置一律視為 `"`） */
+const CURLY_QUOTES = new Set(['“', '”', '„', '‟', '″', '＂']);
+/** 表情符號後面可能附帶的變化選擇符與膚色 */
+const EMOJI_TRAILER = /^[︎️\u{1F3FB}-\u{1F3FF}]$/u;
+const PICTOGRAPHIC = /^\p{Extended_Pictographic}$/u;
+/** 嘗試組合的上限，避免大量表情符號時耗時過久 */
+const MAX_REPAIR_ATTEMPTS = 512;
+
+/**
+ * 嘗試修復被其他軟體改動過的 JSON 文字。
+ * 只會改動字串以外的位置，卡片內容不會被修改；修復後的文字必須能通過 JSON.parse。
+ *
+ * @param {string} text
+ * @returns {{text: string, data: unknown, fixes: {found: string, replacement: string}[]} | null}
+ *   無需修復或無法修復時回傳 null
+ */
+export function repairMangledJSON(text) {
+  if (typeof text !== 'string') return null;
+  const chars = [...text];
+  /** 固定不變的片段，與 slots 交錯排列：parts[0] slot[0] parts[1] ... */
+  const parts = [];
+  /** @type {{found: string, candidates: string[]}[]} */
+  const slots = [];
+  let buf = '';
+  let inString = false;
+  let curlyString = false; // 字串是否由智慧型引號開頭
+  let escaped = false;
+  let quoteFixes = 0;
+
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (c === '\\') {
+        escaped = true;
+      } else if (c === '"' || (curlyString && CURLY_QUOTES.has(c))) {
+        // 由智慧型引號開頭的字串，結尾也可能是智慧型引號
+        inString = false;
+        if (c !== '"') {
+          buf += '"';
+          quoteFixes++;
+          continue;
+        }
+      }
+      buf += c;
+      continue;
+    }
+    if (c === '"' || CURLY_QUOTES.has(c)) {
+      inString = true;
+      curlyString = c !== '"';
+      if (curlyString) quoteFixes++;
+      buf += '"';
+      continue;
+    }
+    if (PICTOGRAPHIC.test(c)) {
+      let found = c;
+      while (i + 1 < chars.length && EMOJI_TRAILER.test(chars[i + 1])) found += chars[++i];
+      const known = EMOTICON_CANDIDATES.get(c) ?? [];
+      const candidates = [...new Set([...known, ...FALLBACK_CANDIDATES])];
+      parts.push(buf);
+      buf = '';
+      slots.push({ found, candidates });
+      continue;
+    }
+    buf += c;
+  }
+  parts.push(buf);
+
+  if (!slots.length && !quoteFixes) return null;
+
+  // 依序嘗試每個表情符號的可能原文，找出第一個能解析的組合
+  let attempts = 0;
+  const choice = [];
+  const search = (k, acc) => {
+    if (k === slots.length) {
+      if (++attempts > MAX_REPAIR_ATTEMPTS) return null;
+      const candidate = acc + parts[k];
+      try {
+        return { text: candidate, data: JSON.parse(candidate) };
+      } catch {
+        return null;
+      }
+    }
+    for (const r of slots[k].candidates) {
+      choice[k] = r;
+      const found = search(k + 1, acc + parts[k] + r);
+      if (found) return found;
+      if (attempts > MAX_REPAIR_ATTEMPTS) return null;
+    }
+    return null;
+  };
+  const result = search(0, '');
+  if (!result) return null;
+
+  const fixes = slots.map((s, k) => ({ found: s.found, replacement: choice[k] }));
+  if (quoteFixes) fixes.push({ found: '“”', replacement: '"' });
+  return { ...result, fixes };
+}
+
+function describeRepair(fixes) {
+  const counts = new Map();
+  for (const f of fixes) {
+    const key = f.found === '“”' ? '智慧型引號 “ ” → "' : `${f.found} → ${f.replacement}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const list = [...counts].map(([k, n]) => (n > 1 ? `${k}（${n} 處）` : k)).join('、');
+  return `內容被其他軟體（例如通訊軟體）改動過，已自動修復：${list}`;
+}
+
 function typeName(v) {
   if (v === null) return 'null';
   if (Array.isArray(v)) return '陣列';
@@ -132,22 +268,33 @@ function typeName(v) {
  * 將遊戲匯出的卡包 JSON 文字解析為卡包物件。
  * 新舊版本（\uXXXX 或原始字元）皆可解析。
  *
+ * 若 JSON 無法解析，預設會嘗試修復被其他軟體改動過的內容（見 repairMangledJSON），
+ * 修復成功時 repaired 為 true，並在 notices 中說明；可用 `{ repair: false }` 停用。
+ *
  * @param {string} text
- * @returns {{pack: object, inputStyle: string, notices: string[]}}
+ * @param {{repair?: boolean}} [options]
+ * @returns {{pack: object, inputStyle: string, notices: string[], repaired: boolean}}
  * @throws {CardPackError} 格式錯誤時
  */
-export function parsePack(text) {
+export function parsePack(text, { repair = true } = {}) {
   if (typeof text !== 'string') throw new CardPackError('輸入必須是文字');
-  const trimmed = text.replace(/^﻿/, '').trim();
+  let trimmed = text.replace(/^﻿/, '').trim();
   if (!trimmed) throw new CardPackError('輸入內容是空的');
 
   let data;
+  let repairNotice = null;
   try {
     data = JSON.parse(trimmed);
   } catch (err) {
-    throw new CardPackError(`不是有效的 JSON：${err.message}`, { cause: err });
+    const fixed = repair ? repairMangledJSON(trimmed) : null;
+    if (!fixed) throw new CardPackError(`不是有效的 JSON：${err.message}`, { cause: err });
+    trimmed = fixed.text;
+    data = fixed.data;
+    repairNotice = describeRepair(fixed.fixes);
   }
-  return { ...fromJSON(data), inputStyle: detectInputStyle(trimmed) };
+  const result = fromJSON(data);
+  if (repairNotice) result.notices.unshift(repairNotice);
+  return { ...result, inputStyle: detectInputStyle(trimmed), repaired: repairNotice !== null };
 }
 
 /**

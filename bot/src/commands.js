@@ -32,15 +32,18 @@ function itemCommand(kind) {
   const noun = isAnswer ? '答案' : '題目';
   const prefix = isAnswer ? 'A' : 'Q';
   const textHelp = isAnswer
-    ? '答案內容（省略時開啟對話框，可一次輸入多行，每行一個答案）'
-    : '題目內容，用 ___（三個底線）表示填答處（省略時開啟對話框，可一次輸入多行）';
+    ? '答案內容（新增一個）。要一次新增多個請改選 multiple'
+    : '題目內容（新增一個），用 ___（三個底線）表示填答處。要一次新增多個請改選 multiple';
 
   return guildOnly(new SlashCommandBuilder())
     .setName(kind)
     .setDescription(`管理卡包中的${noun}`)
     .addSubcommand((s) => s
       .setName('add')
-      .setDescription(`新增${noun}`)
+      .setDescription(`新增${noun}（選 multiple: True 可開啟對話框一次新增多個）`)
+      .addBooleanOption((o) => o
+        .setName('multiple')
+        .setDescription(`開啟對話框，一次貼上多行、每行一個${noun}（不填 text 時也會開啟）`))
       .addStringOption((o) => o.setName('text').setDescription(textHelp).setMaxLength(1000))
       .addStringOption(packOption()))
     .addSubcommand((s) => s
@@ -105,7 +108,7 @@ export const commands = [
       .setName('import')
       .setDescription('匯入遊戲匯出的卡包 JSON 或遊戲設定檔 settings.json')
       .addAttachmentOption((o) => o.setName('file').setDescription('卡包 JSON 檔或 settings.json'))
-      .addStringOption((o) => o.setName('text').setDescription('或直接貼上遊戲匯出的卡包文字').setMaxLength(6000))
+      .addStringOption((o) => o.setName('text').setDescription('或直接貼上遊戲匯出的卡包文字（內容較長時可能被截斷，請存成檔案改用 file）').setMaxLength(6000))
       .addStringOption((o) => o
         .setName('mode')
         .setDescription('匯入方式（預設：多卡包模式建立新卡包，單一卡包模式加入現有卡包）')

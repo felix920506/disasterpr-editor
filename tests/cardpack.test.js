@@ -126,3 +126,95 @@ test('將項目加入卡包時略過已存在的項目', () => {
   assert.equal(r2.answers, 1);
   assert.equal(t.answers.length, 3);
 });
+
+/* 比較卡包 */
+
+/** 由差異還原 A、B 的比對鍵，確認差異正確 */
+function rebuild(ops) {
+  return {
+    a: ops.filter((o) => o.op !== 'added').map((o) => o.item),
+    b: ops.filter((o) => o.op !== 'removed').map((o) => o.item),
+  };
+}
+
+test('diffItems：找出最少的新增與刪除', () => {
+  const a = [...'abcabba'];
+  const b = [...'cbabac'];
+  const d = cp.diffItems(a, b, (x) => x);
+  assert.equal(d.same, 4); // LCS 長度
+  assert.equal(d.removed, 3);
+  assert.equal(d.added, 2);
+  assert.deepEqual(rebuild(d.ops), { a, b });
+  for (const o of d.ops.filter((o) => o.op === 'same')) assert.equal(a[o.indexA], b[o.indexB]);
+});
+
+test('diffItems：隨機資料皆可還原且為最短編輯', () => {
+  const lcs = (a, b) => {
+    const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+    for (let i = a.length - 1; i >= 0; i--) {
+      for (let j = b.length - 1; j >= 0; j--) {
+        dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+    return dp[0][0];
+  };
+  let seed = 42;
+  const rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  for (let t = 0; t < 500; t++) {
+    const a = Array.from({ length: rand(10) }, () => 'abcd'[rand(4)]);
+    const b = Array.from({ length: rand(10) }, () => 'abcd'[rand(4)]);
+    const d = cp.diffItems(a, b, (x) => x);
+    assert.deepEqual(rebuild(d.ops), { a, b });
+    assert.equal(d.same, lcs(a, b));
+  }
+});
+
+test('diffItems：空清單', () => {
+  assert.deepEqual(cp.diffItems([], [], String).ops, []);
+  assert.deepEqual(cp.diffItems(['x'], [], String).ops.map((o) => o.op), ['removed']);
+  assert.deepEqual(cp.diffItems([], ['x'], String).ops.map((o) => o.op), ['added']);
+});
+
+test('diffItems：忽略順序時只比較有哪些項目（依出現次數配對）', () => {
+  const d = cp.diffItems(['a', 'b', 'a', 'c'], ['c', 'a', 'd', 'b'], (x) => x, { ignoreOrder: true });
+  assert.equal(d.same, 3);
+  assert.deepEqual(d.ops.filter((o) => o.op !== 'same').map((o) => [o.op, o.item]), [['removed', 'a'], ['added', 'd']]);
+});
+
+test('diffPacks：比較題目、答案與卡包資訊，忽略前後空白', () => {
+  const a = cp.createPack({ label: '舊', createdAt: 1 });
+  a.answers.push('蘋果', '香蕉', '橘子');
+  a.questions.push(cp.createQuestion('今天的', '要感謝', '。'), cp.createQuestion('', '是誰的錯？'));
+  const b = cp.createPack({ label: '新', createdAt: 2 });
+  b.answers.push(' 蘋果 ', '橘子', '芭樂');
+  b.questions.push(cp.createQuestion('今天的', '要感謝', '。'), cp.createQuestion('', '是誰的錯？'));
+
+  const d = cp.diffPacks(a, b);
+  assert.equal(d.identical, false);
+  assert.deepEqual(d.fields, [{ field: 'label', a: '舊', b: '新' }]);
+  assert.deepEqual([d.questions.added, d.questions.removed, d.questions.same], [0, 0, 2]);
+  assert.deepEqual(d.answers.ops.map((o) => [o.op, o.item]), [
+    ['same', '蘋果'], ['removed', '香蕉'], ['same', '橘子'], ['added', '芭樂'],
+  ]);
+
+  // createdAt 不同不算差異
+  const c = cp.clonePack(a);
+  c.createdAt = 99;
+  assert.equal(cp.diffPacks(a, c).identical, true);
+});
+
+test('diffHunks 與 formatDiff 產生類似 diff -u 的文字', () => {
+  const a = cp.createPack({ label: 'A' });
+  const b = cp.createPack({ label: 'A' });
+  a.answers.push(...'abcdefghij');
+  b.answers.push(...'abXdefghiYj');
+  const d = cp.diffPacks(a, b);
+  const hunks = cp.diffHunks(d.answers.ops, 2);
+  assert.deepEqual(hunks.map((h) => [h.startA, h.countA, h.startB, h.countB]), [[1, 5, 1, 5], [8, 3, 8, 4]]);
+  assert.equal(cp.formatDiff(d, { labelA: '舊', labelB: '新', context: 1 }), [
+    '--- 舊', '+++ 新', '# 答案（-1 +2）',
+    '@@ -2,3 +2,3 @@', ' b', '-c', '+X', ' d',
+    '@@ -9,2 +9,3 @@', ' i', '+Y', ' j',
+  ].join('\n'));
+  assert.match(cp.formatDiff(cp.diffPacks(a, a)), /內容相同/);
+});

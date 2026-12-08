@@ -40,6 +40,7 @@
     <div class="sidebar-head">
       <h2 id="pack-list-title">我的卡包 <span class="badge" id="pack-count">0</span></h2>
       <div class="sidebar-actions">
+        <button type="button" id="btn-diff" title="比較兩個卡包的差異">比較</button>
         <button type="button" id="btn-merge" title="選擇多個卡包合併為一個新卡包">合併</button>
         <button type="button" id="btn-new">＋ 新增</button>
       </div>
@@ -255,6 +256,36 @@
         <span class="spacer"></span>
         <button value="cancel" formnovalidate>取消</button>
         <button type="button" id="merge-confirm" class="primary">合併</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 比較卡包 -->
+  <dialog id="dlg-diff" class="wide" aria-labelledby="dlg-diff-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-diff-title">比較卡包</h2>
+      <p class="hint">類似 <code>diff</code> 指令：以 A 為舊版、B 為新版，列出從 A 變成 B 時刪除（<span class="diff-sign removed">−</span>）與新增（<span class="diff-sign added">＋</span>）的題目與答案。比對時忽略前後空白。</p>
+      <div class="diff-pick">
+        <div class="field grow">
+          <label for="diff-a">A（舊）</label>
+          <select id="diff-a"></select>
+        </div>
+        <button type="button" id="diff-swap" title="交換 A 與 B" aria-label="交換 A 與 B">⇄</button>
+        <div class="field grow">
+          <label for="diff-b">B（新）</label>
+          <select id="diff-b"></select>
+        </div>
+      </div>
+      <div class="diff-options">
+        <label class="inline-check"><input type="checkbox" id="diff-ignore-order" checked> 忽略順序（只比較有哪些項目）</label>
+        <label class="inline-check"><input type="checkbox" id="diff-full"> 顯示所有相同的項目</label>
+      </div>
+      <p class="merge-preview" id="diff-summary" aria-live="polite"></p>
+      <div class="diff-result" id="diff-result"></div>
+      <div class="dialog-actions">
+        <button type="button" id="diff-copy">複製為 diff 文字</button>
+        <span class="spacer"></span>
+        <button value="close">關閉</button>
       </div>
     </form>
   </dialog>

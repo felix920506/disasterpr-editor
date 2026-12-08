@@ -22,6 +22,7 @@
   "build": {
     "appId": "io.github.felix920506.disasterpr-editor",
     "productName": "DisasterPR Editor",
+    "afterPack": "scripts/after-pack.mjs",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -39,15 +40,25 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "災難公關卡包編輯器",
+      "uninstallDisplayName": "災難公關卡包編輯器 ${version}"
     },
     "mac": {
       "target": ["zip"],
-      "category": "public.app-category.utilities"
+      "category": "public.app-category.utilities",
+      "extendInfo": {
+        "LSHasLocalizedDisplayName": true
+      }
     },
     "linux": {
       "target": ["AppImage"],
-      "category": "Utility"
+      "category": "Utility",
+      "desktop": {
+        "entry": {
+          "Name": "災難公關卡包編輯器"
+        }
+      }
     }
   }
 }

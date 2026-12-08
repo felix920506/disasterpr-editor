@@ -119,19 +119,15 @@ Windows 與 Linux 的位置是依 Unity 的 `persistentDataPath` 慣例推得，
 
 #### macOS：第一次開啟
 
-桌面版沒有 Apple 的簽章與公證，從網路下載後 macOS 會加上「隔離」標記（quarantine），開啟時會顯示「「DisasterPR Editor」已損毀，無法打開。你應該將它丟到垃圾桶」。App 並沒有損壞；這時「系統設定 → 隱私權與安全性」的「強制打開」與右鍵 →「打開」都無法開啟，必須移除隔離標記：
+GitHub Release 上的 macOS 版已經過 Apple 的 Developer ID 簽章與公證，解壓縮後把 `DisasterPR Editor.app` 移到「應用程式」資料夾，點兩下開啟，在「這是從網際網路下載的 App」的提示中按「打開」即可。
 
-1. 解壓縮下載的 `.zip`，把 `DisasterPR Editor.app` 移到「應用程式」資料夾。
-2. 開啟「終端機」，執行
+若下載的是沒有簽章的建置（例如在沒有設定 Apple 憑證的 fork 上建置），開啟時會顯示「「DisasterPR Editor」已損毀，無法打開」。App 並沒有損壞，請在「終端機」執行下面的指令移除隔離標記（quarantine）後再開啟：
 
-   ```sh
-   xattr -dr com.apple.quarantine "/Applications/DisasterPR Editor.app"
-   ```
+```sh
+xattr -dr com.apple.quarantine "/Applications/DisasterPR Editor.app"
+```
 
-   若 App 放在其他位置，請改成實際路徑（可以輸入 `xattr -dr com.apple.quarantine ` 後把 App 拖進終端機視窗）。
-3. 之後就能直接點兩下開啟。
-
-每次下載新版本後都需要重新操作一次。
+若 App 放在其他位置，請改成實際路徑（可以輸入 `xattr -dr com.apple.quarantine ` 後把 App 拖進終端機視窗）。
 
 ### 儲存
 
@@ -240,7 +236,17 @@ npm run desktop    # 以桌面版開啟
 npm run dist       # 建置目前平台的安裝檔到 dist/（也可用 dist:win、dist:mac、dist:linux）
 ```
 
-`.github/workflows/desktop.yml` 會在推送 `v*` 標籤或手動執行時，於 Windows、macOS、Linux 建置未簽章的安裝檔並上傳為 Actions artifact；推送 `v*` 標籤時另外建立 GitHub Release 並附上安裝檔。未簽章的 macOS 版第一次開啟前需要移除隔離標記（見[macOS：第一次開啟](#macos第一次開啟)），Windows 可能出現 SmartScreen 警告。
+`.github/workflows/desktop.yml` 會在推送 `v*` 標籤或手動執行時，於 Windows、macOS、Linux 建置安裝檔並上傳為 Actions artifact；推送 `v*` 標籤時另外建立 GitHub Release 並附上安裝檔。Windows 與 Linux 版沒有簽章，Windows 可能出現 SmartScreen 警告。
+
+macOS 版在設定下列 repository secrets 時會以 Developer ID 簽章並送交 Apple 公證；沒有設定時建置未簽章版本（見[macOS：第一次開啟](#macos第一次開啟)），但推送 `v*` 標籤時缺少 secrets 會直接失敗。
+
+| Secret | 內容 |
+| --- | --- |
+| `MAC_CERT_P12_BASE64` | 從「鑰匙圈存取」匯出的「Developer ID Application」憑證（含私鑰）`.p12`，以 `base64 -i cert.p12 \| pbcopy` 轉成一行 |
+| `MAC_CERT_PASSWORD` | 匯出 `.p12` 時設定的密碼 |
+| `APPLE_API_KEY_P8` | App Store Connect API 金鑰 `AuthKey_XXXX.p8` 的完整內容 |
+| `APPLE_API_KEY_ID` | 該 API 金鑰的 Key ID |
+| `APPLE_API_ISSUER` | App Store Connect「整合」頁面上的 Issuer ID |
 
 ## 部署到 GitHub Pages
 

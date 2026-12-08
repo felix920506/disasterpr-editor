@@ -35,7 +35,6 @@ import {
   getEntry,
   setActive,
   removeEntry,
-  insertEntry,
   duplicateEntry,
   mergeEntries,
   touchEntry,
@@ -48,7 +47,20 @@ import {
   normalizeOrigin,
   setOrigin,
   describeOrigin,
+  serializeLibrary,
+  parseLibrary,
 } from './library.js';
+import {
+  createHistory,
+  recordState,
+  currentState,
+  setCurrentActive,
+  canUndo,
+  canRedo,
+  undo as historyUndo,
+  redo as historyRedo,
+  goTo as historyGoTo,
+} from './history.js';
 import {
   looksLikeSettings,
   parseSettings,
@@ -145,6 +157,7 @@ function scheduleSave() {
 
 function saveNow() {
   clearTimeout(saveTimer);
+  commitHistory();
   if (!storage.available) {
     setSaveStatus('unavailable');
     return false;
@@ -202,6 +215,185 @@ function loadFromStorage() {
   ensureActiveEntry();
   if (legacy !== null && saveNow()) storage.removeItem(STORAGE_LEGACY_DRAFT);
   return messages;
+}
+
+/* ------------------------------------------------------------------ */
+/* 變更歷史（復原／重做）                                              */
+/* ------------------------------------------------------------------ */
+
+/** 變更歷史；init() 讀取卡包庫後才建立 */
+let history = null;
+/** 已修改但還沒記錄到歷史的變更說明 { label, key } */
+let pendingChange = null;
+
+/** 卡包庫快照（不含目前選取的卡包，切換卡包不算變更） */
+function librarySnapshot() {
+  return serializeLibrary({ ...state.library, activeId: null });
+}
+
+function resetHistory() {
+  pendingChange = null;
+  history = createHistory(librarySnapshot(), { activeId: state.entry.id });
+  updateHistoryUI();
+}
+
+/**
+ * 在修改卡包庫「之前」呼叫：先記錄之前尚未記錄的變更，再登記這次變更的說明。
+ * key 相同的連續變更（例如在同一個欄位打字）會合併為一筆。
+ */
+function change(label, key = null) {
+  if (!history) return;
+  if (!(key && pendingChange?.key === key)) commitHistory();
+  pendingChange = { label, key };
+}
+
+/** 將目前的卡包庫記錄到變更歷史（內容沒有改變時不會新增） */
+function commitHistory() {
+  if (!history) return null;
+  const pending = pendingChange;
+  pendingChange = null;
+  const activeId = state.entry.id;
+  const record = recordState(history, librarySnapshot(), {
+    label: pending?.label ?? '編輯',
+    key: pending?.key ?? null,
+    afterId: activeId,
+  });
+  setCurrentActive(history, activeId);
+  updateHistoryUI();
+  return record;
+}
+
+/** 目前記錄的 ID，用於提示中的「復原」按鈕 */
+function currentHistoryId() {
+  commitHistory();
+  return history ? currentState(history).id : null;
+}
+
+/** 提示中的「復原」按鈕：只有在之後沒有其他變更時才能直接復原 */
+function undoAction(historyId) {
+  return {
+    label: '復原',
+    run() {
+      commitHistory();
+      if (currentState(history).id === historyId) undoChange();
+      else toast('之後已有其他變更，請從「變更歷史」選擇要回到的步驟');
+    },
+  };
+}
+
+/** 記住目前焦點所在的編輯欄位，重新繪製後放回 */
+function captureFocus() {
+  const node = document.activeElement;
+  if (!node || node === document.body) return null;
+  if (node.id === 'pack-label') return () => $('pack-label').focus();
+  const item = node.closest?.('#question-list .item, #answer-list .item');
+  if (!item) return null;
+  const listId = item.parentElement.id;
+  const { index } = item.dataset;
+  const field = node.dataset.field;
+  return () => {
+    const row = $(listId).querySelector(`.item[data-index="${index}"]`);
+    const target = row && (field ? row.querySelector(`input[data-field="${field}"]`) : row.querySelector('input'));
+    target?.focus();
+  };
+}
+
+/** 還原到歷史中的某一筆 */
+function applyHistory(result) {
+  if (!result) return false;
+  const { library } = parseLibrary(result.state.snapshot);
+  const previousId = state.entry.id;
+  library.activeId = result.activeIds.find((id) => id && getEntry(library, id)) ??
+    (getEntry(library, previousId) ? previousId : library.entries[0]?.id ?? null);
+  const restoreFocus = library.activeId === previousId ? captureFocus() : null;
+  state.library = library;
+  ensureActiveEntry();
+  setCurrentActive(history, state.entry.id);
+  if (state.entry.id !== previousId) resetFilters();
+  renderAll();
+  scheduleSave();
+  if ($('dlg-settings').open) renderSettings();
+  restoreFocus?.();
+  updateHistoryUI();
+  return true;
+}
+
+function undoChange() {
+  commitHistory();
+  const undone = currentState(history);
+  if (applyHistory(historyUndo(history))) toast(`已復原：${undone.label}`);
+}
+
+function redoChange() {
+  commitHistory();
+  const result = historyRedo(history);
+  if (applyHistory(result)) toast(`已重做：${result.state.label}`);
+}
+
+function updateHistoryUI() {
+  if (!history) return;
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
+  const undoBtn = $('btn-undo');
+  const redoBtn = $('btn-redo');
+  undoBtn.disabled = !canUndo(history);
+  redoBtn.disabled = !canRedo(history);
+  undoBtn.title = canUndo(history) ? `復原：${currentState(history).label}（${mod}Z）` : '沒有可以復原的變更';
+  redoBtn.title = canRedo(history)
+    ? `重做：${history.states[history.index + 1].label}（${mod === '⌘' ? '⌘⇧Z' : 'Ctrl+Y'}）`
+    : '沒有可以重做的變更';
+  if ($('dlg-history').open) renderHistoryList();
+}
+
+function formatClock(ms) {
+  return new Date(ms).toLocaleTimeString('zh-TW', { timeStyle: 'medium' });
+}
+
+function renderHistoryList() {
+  const items = history.states.map((s, i) => {
+    const status = i === history.index ? 'current' : i > history.index ? 'future' : 'past';
+    const btn = el('button', { type: 'button', class: 'history-item', dataset: { index: i } },
+      el('span', { class: 'history-label', textContent: s.label }),
+      el('span', { class: 'history-time', textContent: formatClock(s.time) }),
+    );
+    btn.dataset.status = status;
+    if (status === 'current') btn.setAttribute('aria-current', 'step');
+    return el('li', {}, btn);
+  }).reverse();
+  $('history-list').replaceChildren(...items);
+}
+
+function openHistory() {
+  commitHistory();
+  renderHistoryList();
+  $('dlg-history').showModal();
+  $('history-list').querySelector('[aria-current]')?.focus();
+}
+
+function jumpToHistory(index) {
+  commitHistory();
+  const result = historyGoTo(history, index);
+  if (applyHistory(result)) toast(`已回到：${result.state.label}`);
+}
+
+/** 文字欄位是否直接對應卡包內容（這些欄位的 Ctrl+Z 交給變更歷史處理） */
+function isPackField(node) {
+  return node.id === 'pack-label' || !!node.closest?.('#question-list, #answer-list');
+}
+
+function bindHistoryShortcuts() {
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.isComposing) return;
+    const key = e.key.toLowerCase();
+    const isUndo = key === 'z' && !e.shiftKey;
+    const isRedo = (key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey);
+    if (!isUndo && !isRedo) return;
+    // 對話框中或尚未加入卡包的輸入框（新增欄、搜尋等）使用瀏覽器原本的復原
+    if (document.querySelector('dialog[open]')) return;
+    const t = e.target;
+    if (t.matches?.('input, textarea, select, [contenteditable]') && !isPackField(t)) return;
+    e.preventDefault();
+    if (isUndo) undoChange(); else redoChange();
+  });
 }
 
 function getPreferredStyle() {
@@ -371,6 +563,7 @@ function confirmOrigin() {
   const detail = $('origin-detail').value.trim();
   const prev = normalizeOrigin(state.entry.origin);
   if (type !== prev.type || detail !== prev.detail) {
+    change('修改卡包來源');
     setOrigin(state.entry, { type, detail });
     touchEntry(state.entry);
     scheduleSave();
@@ -454,7 +647,9 @@ function resetFilters() {
 /** 切換到指定卡包 */
 function switchPack(id) {
   if (id === state.entry.id) return;
+  commitHistory();
   setActive(state.library, id);
+  setCurrentActive(history, id);
   resetFilters();
   renderAll();
   scheduleSave();
@@ -462,6 +657,7 @@ function switchPack(id) {
 }
 
 function newPack() {
+  change('新增卡包');
   addPack(state.library, createPack(), { origin: createOrigin(OriginType.NEW) });
   resetFilters();
   renderAll();
@@ -471,6 +667,7 @@ function newPack() {
 }
 
 function duplicateCurrentPack() {
+  change(`複製卡包「${packDisplayName(state.pack)}」`);
   duplicateEntry(state.library, state.entry.id);
   resetFilters();
   renderAll();
@@ -486,25 +683,13 @@ function deleteCurrentPack() {
     : '';
   if ((packHasContent(entry.pack) || slotNote) &&
       !confirm(`確定要刪除卡包「${name}」嗎？\n（刪除後可在提示中按「復原」，建議先匯出備份）${slotNote}`)) return;
-  const removed = removeEntry(state.library, entry.id);
-  const placeholder = state.library.entries.length === 0 ? ensureActiveEntry() : null;
+  change(`刪除卡包「${name}」`);
+  removeEntry(state.library, entry.id);
+  ensureActiveEntry();
   resetFilters();
   renderAll();
   scheduleSave();
-  toast(`已刪除卡包「${name}」`, {
-    label: '復原',
-    run() {
-      // 若刪除時自動補上的空白卡包仍未使用，一併移除
-      if (placeholder && getEntry(state.library, placeholder.id) && !packHasContent(placeholder.pack)) {
-        removeEntry(state.library, placeholder.id);
-      }
-      insertEntry(state.library, removed.entry, removed.index);
-      state.library.activeId = removed.entry.id;
-      resetFilters();
-      renderAll();
-      scheduleSave();
-    },
-  });
+  toast(`已刪除卡包「${name}」`, undoAction(currentHistoryId()));
 }
 
 /* ------------------------------------------------------------------ */
@@ -635,6 +820,7 @@ function bindListEditing() {
     const input = e.target.closest('input[data-field]');
     if (!input) return;
     const i = Number(input.closest('.item').dataset.index);
+    change(`編輯第 ${i + 1} 題`, `q:${state.entry.id}:${i}:${input.dataset.field}`);
     state.pack.questions[i][input.dataset.field] = input.value;
     syncSecondBlank(input.closest('.q-inputs'));
     refresh();
@@ -643,6 +829,7 @@ function bindListEditing() {
     const input = e.target.closest('input');
     if (!input) return;
     const i = Number(input.closest('.item').dataset.index);
+    change(`編輯第 ${i + 1} 個答案`, `a:${state.entry.id}:${i}`);
     state.pack.answers[i] = input.value;
     refresh();
   });
@@ -652,23 +839,18 @@ function bindListEditing() {
     if (!btn) return;
     const i = Number(btn.closest('.item').dataset.index);
     const arr = state.pack[kind];
-    const [removed] = arr.splice(i, 1);
+    const label = kind === 'questions' ? `刪除第 ${i + 1} 題` : `刪除答案「${arr[i]}」`;
+    change(label);
+    arr.splice(i, 1);
     if (kind === 'questions') renderQuestions(); else renderAnswers();
     refresh();
-    const label = kind === 'questions' ? `已刪除第 ${i + 1} 題` : `已刪除答案「${removed}」`;
-    toast(label, {
-      label: '復原',
-      run() {
-        arr.splice(Math.min(i, arr.length), 0, removed);
-        if (kind === 'questions') renderQuestions(); else renderAnswers();
-        refresh();
-      },
-    });
+    toast(`已${label}`, undoAction(currentHistoryId()));
   };
   $('question-list').addEventListener('click', onDelete('questions'));
   $('answer-list').addEventListener('click', onDelete('answers'));
 
   $('pack-label').addEventListener('input', (e) => {
+    change('修改卡包名稱', `label:${state.entry.id}`);
     state.pack.label = e.target.value;
     refresh();
   });
@@ -699,6 +881,7 @@ function bindAddForms() {
       }
       return;
     }
+    change('新增題目');
     state.pack.questions.push(q);
     renderQuestions();
     refresh();
@@ -723,6 +906,7 @@ function bindAddForms() {
       input.classList.add('invalid');
       return;
     }
+    change(`新增答案「${value}」`);
     state.pack.answers.push(value);
     renderAnswers();
     refresh();
@@ -756,6 +940,7 @@ function confirmBulk() {
   if (bulkKind === 'answers') {
     const answers = parseAnswerLines(text).map((l) => l.trim());
     if (!answers.length) return showError($('bulk-error'), '沒有可新增的答案');
+    change(`批次新增 ${answers.length} 個答案`);
     state.pack.answers.push(...answers);
     renderAnswers();
     toast(`已新增 ${answers.length} 個答案`);
@@ -771,6 +956,7 @@ function confirmBulk() {
       return showError($('bulk-error'), msgs.slice(0, 8).join('\n') + (msgs.length > 8 ? '\n…' : ''));
     }
     if (!questions.length) return showError($('bulk-error'), '沒有可新增的題目');
+    change(`批次新增 ${questions.length} 個題目`);
     state.pack.questions.push(...questions);
     renderQuestions();
     toast(`已新增 ${questions.length} 個題目`);
@@ -879,6 +1065,7 @@ function confirmImport() {
     showError($('import-error'), err instanceof CardPackError ? err.message : `匯入失敗：${err.message}`);
     return;
   }
+  change(`匯入卡包「${packDisplayName(result.pack)}」`);
   const summary = addImported(result, importSourceName ?? '貼上的內容');
   $('dlg-import').close();
   finishImport([`已匯入${summary}。`, ...result.notices]);
@@ -888,6 +1075,7 @@ function confirmImport() {
 async function importFiles(files) {
   const list = [...files];
   if (!list.length) return;
+  change(list.length > 1 ? `匯入 ${list.length} 個檔案` : `匯入「${list[0].name}」`);
   const ok = [];
   const failed = [];
   const extra = [];
@@ -1028,25 +1216,15 @@ function confirmMerge() {
   if (ids.length < 2) return showError($('merge-error'), '請至少選擇兩個卡包');
   const removeSources = $('merge-remove').checked;
   if (removeSources && !confirm(`合併後會刪除 ${ids.length} 個原本的卡包，確定要繼續嗎？`)) return;
-  const previousActive = state.entry.id;
   const label = $('merge-label').value.trim() || $('merge-label').placeholder;
-  const { entry, stats, removed } = mergeEntries(state.library, ids, { label, removeSources });
+  change(`合併 ${ids.length} 個卡包為「${label}」`);
+  const { entry, stats } = mergeEntries(state.library, ids, { label, removeSources });
   $('dlg-merge').close();
   resetFilters();
   renderAll();
   saveNow();
-  toast(`已合併為「${packDisplayName(entry.pack)}」：${stats.questions} 題、${stats.answers} 答`, {
-    label: '復原',
-    run() {
-      // 依刪除的相反順序放回（索引是在合併卡包存在時記錄的），再移除合併卡包
-      for (const r of [...removed].reverse()) insertEntry(state.library, r.entry, r.index);
-      removeEntry(state.library, entry.id);
-      state.library.activeId = getEntry(state.library, previousActive) ? previousActive : null;
-      resetFilters();
-      renderAll();
-      saveNow();
-    },
-  });
+  toast(`已合併為「${packDisplayName(entry.pack)}」：${stats.questions} 題、${stats.answers} 答`,
+    undoAction(currentHistoryId()));
 }
 
 /* ------------------------------------------------------------------ */
@@ -1274,24 +1452,15 @@ function confirmPick() {
   const questions = indexes('pick-q-list').map((i) => source.questions[i]);
   const answers = indexes('pick-a-list').map((i) => source.answers[i]);
 
-  const target = state.pack;
-  const before = { q: target.questions.length, a: target.answers.length };
-  const result = addItemsToPack(target, { questions, answers });
+  change(`從「${packDisplayName(source)}」匯入項目`);
+  const result = addItemsToPack(state.pack, { questions, answers });
   $('dlg-pick').close();
   renderQuestions();
   renderAnswers();
   refresh();
   const skipped = result.skippedQuestions + result.skippedAnswers;
-  toast(`已匯入 ${result.questions} 個題目、${result.answers} 個答案${skipped ? `（略過 ${skipped} 個重複項目）` : ''}`, {
-    label: '復原',
-    run() {
-      target.questions.splice(before.q, result.questions);
-      target.answers.splice(before.a, result.answers);
-      renderQuestions();
-      renderAnswers();
-      refresh();
-    },
-  });
+  toast(`已匯入 ${result.questions} 個題目、${result.answers} 個答案${skipped ? `（略過 ${skipped} 個重複項目）` : ''}`,
+    undoAction(currentHistoryId()));
 }
 
 /* ------------------------------------------------------------------ */
@@ -1362,6 +1531,7 @@ function loadSettingsText(text, fileName, { open = true, errorNode = null, fileP
   }
   if (state.settings && !confirm(confirmMessage ?? '已經有開啟中的設定檔，要改為開啟新的設定檔嗎？\n（卡包列表中的卡包會保留）')) return false;
 
+  change(`開啟設定檔「${fileName}」`);
   dropPristinePlaceholder();
   const { slots, added, reused } = linkSettingsToLibrary(state.library, doc, { fileName });
   if (!getActiveEntry(state.library) || !getEntry(state.library, state.library.activeId)) {
@@ -2099,6 +2269,7 @@ function confirmWorkshopCopy() {
   if (!pending) return;
   const { item, result } = pending;
   $('dlg-workshop').close();
+  change(`複製工作坊卡包「${item.info.title || '未命名'}」`);
   dropPristinePlaceholder();
   const detail = `「${item.info.title || '未命名'}」` + (item.fileId ? `（ID ${item.fileId}）` : '');
   addPack(state.library, result.pack, { origin: createOrigin(OriginType.WORKSHOP, detail, { ref: item.fileId }) });
@@ -2463,6 +2634,7 @@ function init() {
       state.library = result.library;
       if (getEntry(state.library, activeId)) state.library.activeId = activeId;
       ensureActiveEntry();
+      resetHistory();
       renderAll();
       lastSavedAt = new Date();
       setSaveStatus('saved');
@@ -2474,6 +2646,16 @@ function init() {
   window.addEventListener('pagehide', () => {
     if ($('save-status').dataset.status === 'pending') saveNow();
   });
+
+  resetHistory();
+  $('btn-undo').addEventListener('click', undoChange);
+  $('btn-redo').addEventListener('click', redoChange);
+  $('btn-history').addEventListener('click', openHistory);
+  $('history-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('.history-item');
+    if (btn) jumpToHistory(Number(btn.dataset.index));
+  });
+  bindHistoryShortcuts();
 
   initDesktop();
   bindListEditing();

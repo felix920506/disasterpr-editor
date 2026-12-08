@@ -226,6 +226,19 @@ input:focus-visible, textarea:focus-visible { outline-offset: -1px; }
 .pack-name { font-weight: 600; overflow-wrap: anywhere; }
 .pack-sub { font-size: 0.8rem; color: var(--text-muted); display: flex; gap: 8px; flex-wrap: wrap; }
 .pack-err { color: var(--error); }
+.history-bar { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--border); }
+.history-bar button { min-height: 32px; padding: 0 10px; }
+.history-bar #btn-history { margin-left: auto; }
+.history-bar + .save-status { border-top: 0; padding-top: 0; }
+.history-list { list-style: none; margin: 0; padding: 4px; display: flex; flex-direction: column; gap: 2px; max-height: 50vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
+.history-item { width: 100%; display: flex; align-items: baseline; gap: 12px; justify-content: space-between; text-align: left; min-height: 36px; padding: 6px 12px; border-radius: 8px; white-space: normal; border-color: transparent; background: transparent; font-weight: 400; }
+.history-item:hover { background: var(--surface-2); }
+.history-item .history-label { overflow-wrap: anywhere; }
+.history-item .history-time { color: var(--text-muted); font-size: 0.8rem; white-space: nowrap; flex: none; }
+.history-item[data-status="current"] { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.history-item[data-status="current"] .history-label::before { content: "● "; color: var(--accent); }
+.history-item[data-status="future"] { color: var(--text-muted); }
+.history-item[data-status="future"] .history-label { text-decoration: line-through; text-decoration-color: var(--border); }
 .save-status { margin: 0; padding-top: 8px; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--text-muted); }
 .save-status[data-status="error"], .save-status[data-status="unavailable"] { color: var(--error); font-weight: 600; }
 

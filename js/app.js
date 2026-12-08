@@ -22,6 +22,10 @@ import {
   answerKey,
   questionKey,
   questionToText,
+  DiffOp,
+  diffPacks,
+  diffHunks,
+  formatDiff,
 } from './cardpack.js';
 import {
   DEFAULT_LIBRARY_KEY,
@@ -64,13 +68,18 @@ const STORAGE_LEGACY_DRAFT = 'disasterpr-editor:draft';
 const STORAGE_STYLE = 'disasterpr-editor:output-style';
 const STORAGE_SETTINGS = 'disasterpr-editor:settings';
 const STORAGE_DESKTOP_HINT = 'disasterpr-editor:desktop-hint-dismissed';
+const STORAGE_UPDATE_AUTO = 'disasterpr-editor:update-auto-check';
+const STORAGE_UPDATE_SKIP = 'disasterpr-editor:update-skipped-version';
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
   library: createLibrary(),
   tab: 'questions',
-  /** 開啟中的遊戲設定檔：{ doc, fileName, filePath, slots: [{ entryId, enabled }] }（filePath 只有桌面版從電腦讀取時才有） */
+  /**
+   * 開啟中的遊戲設定檔：{ doc, fileName, filePath, mtimeMs, slots: [{ entryId, enabled }] }
+   * （filePath、mtimeMs 只有桌面版從電腦讀取或儲存時才有；mtimeMs 用來偵測檔案是否在讀取後被遊戲改過）
+   */
   settings: null,
   /** 目前編輯中的卡包 */
   get entry() {
@@ -236,7 +245,9 @@ function toast(message, action) {
   }
   box.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { box.hidden = true; }, action ? 6000 : 2500);
+  // 較長的訊息顯示久一點，讓使用者讀得完
+  const duration = Math.max(action ? 6000 : 2500, message.length * 120);
+  toastTimer = setTimeout(() => { box.hidden = true; }, duration);
 }
 
 function notice(lines) {
@@ -410,6 +421,8 @@ function renderPackList() {
   $('btn-delete').disabled = library.entries.length === 1 && !packHasContent(state.pack);
   const single = library.entries.length < 2;
   $('btn-merge').disabled = single;
+  $('btn-diff').disabled = single;
+  $('btn-diff').title = single ? '需要至少兩個卡包才能比較' : '比較兩個卡包的差異';
   $('btn-pick').disabled = single;
   $('btn-merge').title = single ? '需要至少兩個卡包才能合併' : '選擇多個卡包合併為一個新卡包';
   $('btn-pick').title = single ? '需要至少兩個卡包' : '從其他卡包勾選題目或答案加入目前卡包';
@@ -1037,6 +1050,149 @@ function confirmMerge() {
 }
 
 /* ------------------------------------------------------------------ */
+/* 比較卡包（diff）                                                    */
+/* ------------------------------------------------------------------ */
+
+const DIFF_CONTEXT = 3;
+const DIFF_SIGN = { [DiffOp.SAME]: '', [DiffOp.REMOVED]: '−', [DiffOp.ADDED]: '＋' };
+const DIFF_OP_LABEL = { [DiffOp.SAME]: '相同', [DiffOp.REMOVED]: '刪除', [DiffOp.ADDED]: '新增' };
+
+function diffEntries() {
+  return [getEntry(state.library, $('diff-a').value), getEntry(state.library, $('diff-b').value)];
+}
+
+function diffOptions() {
+  return { ignoreOrder: $('diff-ignore-order').checked };
+}
+
+function openDiff() {
+  const { entries } = state.library;
+  if (entries.length < 2) return;
+  const options = entries.map((e) => el('option', {
+    value: e.id,
+    textContent: `${packDisplayName(e.pack)}（${e.pack.questions.length} 題・${e.pack.answers.length} 答）`,
+  }));
+  $('diff-a').replaceChildren(...options);
+  $('diff-b').replaceChildren(...options.map((o) => o.cloneNode(true)));
+  const activeId = state.entry.id;
+  $('diff-a').value = activeId;
+  $('diff-b').value = entries.find((e) => e.id !== activeId).id;
+  renderDiff();
+  $('dlg-diff').showModal();
+}
+
+function swapDiff() {
+  const a = $('diff-a').value;
+  $('diff-a').value = $('diff-b').value;
+  $('diff-b').value = a;
+  renderDiff();
+}
+
+function diffLine(o, toText) {
+  return el('li', { class: `diff-line ${o.op}` },
+    el('span', { class: 'no', textContent: o.indexA === null ? '' : o.indexA + 1, title: 'A 中的位置' }),
+    el('span', { class: 'no', textContent: o.indexB === null ? '' : o.indexB + 1, title: 'B 中的位置' }),
+    el('span', { class: 'sign', textContent: DIFF_SIGN[o.op], title: DIFF_OP_LABEL[o.op] }),
+    el('span', { class: 'text', textContent: toText(o.item) }),
+  );
+}
+
+function diffGap(count) {
+  return el('li', { class: 'diff-line gap', textContent: `⋯ ${count} 個相同的項目 ⋯` });
+}
+
+/** 依選項產生要顯示的行：完整、只有變更（忽略順序時），或變更前後各 DIFF_CONTEXT 個相同項目 */
+function diffSectionLines(d, toText) {
+  const full = $('diff-full').checked;
+  if (full) return d.ops.map((o) => diffLine(o, toText));
+  if (diffOptions().ignoreOrder) {
+    const lines = d.ops.filter((o) => o.op !== DiffOp.SAME).map((o) => diffLine(o, toText));
+    return d.same ? [...lines, diffGap(d.same)] : lines;
+  }
+  const lines = [];
+  let shown = 0;
+  for (const h of diffHunks(d.ops, DIFF_CONTEXT)) {
+    const from = d.ops.indexOf(h.ops[0]);
+    if (from > shown) lines.push(diffGap(from - shown));
+    lines.push(...h.ops.map((o) => diffLine(o, toText)));
+    shown = from + h.ops.length;
+  }
+  if (shown < d.ops.length) lines.push(diffGap(d.ops.length - shown));
+  return lines;
+}
+
+function renderDiff() {
+  const [ea, eb] = diffEntries();
+  const result = $('diff-result');
+  if (!ea || !eb) return;
+  if (ea.id === eb.id) {
+    $('diff-summary').textContent = 'A 與 B 是同一個卡包，請選擇兩個不同的卡包。';
+    result.replaceChildren();
+    $('diff-copy').disabled = true;
+    return;
+  }
+  $('diff-copy').disabled = false;
+  const diff = diffPacks(ea.pack, eb.pack, diffOptions());
+  const sections = [];
+
+  if (diff.fields.length) {
+    const names = { label: '卡包名稱', mode: '類型' };
+    sections.push(el('section', { class: 'diff-section' },
+      el('h3', { textContent: '卡包資訊' }),
+      el('dl', { class: 'diff-fields' }, ...diff.fields.flatMap((f) => [
+        el('dt', { textContent: names[f.field] ?? f.field }),
+        el('dd', {},
+          el('span', { class: 'diff-sign removed', textContent: '− ' }), String(f.a ?? ''),
+          el('br'),
+          el('span', { class: 'diff-sign added', textContent: '＋ ' }), String(f.b ?? ''),
+        ),
+      ])),
+    ));
+  }
+  for (const [title, d, toText] of [['題目', diff.questions, questionToText], ['答案', diff.answers, String]]) {
+    if (!d.ops.length) continue;
+    const changed = d.added + d.removed > 0;
+    sections.push(el('section', { class: 'diff-section' },
+      el('h3', {},
+        title,
+        el('span', { class: 'count', textContent: changed ? `−${d.removed} ＋${d.added}・${d.same} 個相同` : `${d.same} 個，完全相同` }),
+      ),
+      ...(changed || $('diff-full').checked ? [el('ol', { class: 'diff-lines' }, ...diffSectionLines(d, toText))] : []),
+    ));
+  }
+  result.replaceChildren(...sections);
+
+  const q = diff.questions;
+  const a = diff.answers;
+  if (diff.identical) {
+    $('diff-summary').textContent = '兩個卡包的內容相同。';
+  } else {
+    $('diff-summary').textContent =
+      `從 A 到 B：題目 −${q.removed} ＋${q.added}、答案 −${a.removed} ＋${a.added}` +
+      (diff.fields.length ? '，卡包資訊不同' : '') +
+      (diff.images.added || diff.images.removed ? `，圖片項目 −${diff.images.removed} ＋${diff.images.added}` : '') + '。';
+  }
+}
+
+async function copyDiff() {
+  const [ea, eb] = diffEntries();
+  if (!ea || !eb || ea.id === eb.id) return;
+  const options = diffOptions();
+  const text = formatDiff(diffPacks(ea.pack, eb.pack, options), {
+    ...options,
+    labelA: packDisplayName(ea.pack),
+    labelB: packDisplayName(eb.pack),
+    context: DIFF_CONTEXT,
+  });
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('已複製差異');
+  } catch {
+    toast('無法複製到剪貼簿');
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* 從其他卡包匯入（勾選）                                              */
 /* ------------------------------------------------------------------ */
 
@@ -1155,8 +1311,8 @@ function saveSettingsState() {
       storage.removeItem(STORAGE_SETTINGS);
       return;
     }
-    const { doc, fileName, filePath, slots } = state.settings;
-    storage.setItem(STORAGE_SETTINGS, JSON.stringify({ version: 1, text: doc.text, fileName, filePath, slots }));
+    const { doc, fileName, filePath, mtimeMs, slots } = state.settings;
+    storage.setItem(STORAGE_SETTINGS, JSON.stringify({ version: 1, text: doc.text, fileName, filePath, mtimeMs, slots }));
   } catch (err) {
     saveError = `無法儲存設定檔：${err.message}`;
     setSaveStatus('error');
@@ -1174,7 +1330,8 @@ function loadSettingsState() {
       return { entryId: typeof s?.entryId === 'string' ? s.entryId : null, enabled: Boolean(s?.enabled) };
     });
     const filePath = typeof saved.filePath === 'string' ? saved.filePath : null;
-    return { doc, fileName: saved.fileName || 'settings.json', filePath, slots };
+    const mtimeMs = filePath && typeof saved.mtimeMs === 'number' ? saved.mtimeMs : null;
+    return { doc, fileName: saved.fileName || 'settings.json', filePath, mtimeMs, slots };
   } catch {
     return null;
   }
@@ -1192,7 +1349,7 @@ function openSettings() {
 }
 
 /** 讀取設定檔文字，將其中的卡包加入卡包庫 */
-function loadSettingsText(text, fileName, { open = true, errorNode = null, filePath = null, confirmMessage = null } = {}) {
+function loadSettingsText(text, fileName, { open = true, errorNode = null, filePath = null, mtimeMs = null, confirmMessage = null } = {}) {
   let doc;
   try {
     doc = parseSettings(text);
@@ -1210,7 +1367,7 @@ function loadSettingsText(text, fileName, { open = true, errorNode = null, fileP
   if (!getActiveEntry(state.library) || !getEntry(state.library, state.library.activeId)) {
     state.library.activeId = slots.find((x) => x.entryId)?.entryId ?? null;
   }
-  state.settings = { doc, fileName, filePath, slots };
+  state.settings = { doc, fileName, filePath, mtimeMs: filePath ? mtimeMs : null, slots };
   saveSettingsState();
   resetFilters();
   renderAll();
@@ -1266,6 +1423,15 @@ function renderSettings() {
   const resolved = resolveSlots(state.library, doc, slots);
   $('settings-source').hidden = !(desktop && filePath);
   $('settings-source-path').textContent = filePath ?? '';
+  if (desktop) {
+    // 桌面版以「儲存」取代下載；沒有來源路徑時（例如貼上或拖放開啟）只能另存新檔
+    $('settings-download').hidden = true;
+    $('settings-replace-hint').hidden = true;
+    $('settings-save-hint').hidden = false;
+    $('settings-save').hidden = !filePath;
+    $('settings-save-as').hidden = false;
+    $('settings-save-as').classList.toggle('primary', !filePath);
+  }
   $('settings-info').textContent =
     `設定檔「${fileName}」：${doc.pages.length} 個文字卡包欄位。為每個欄位選擇要放入的卡包，勾選「啟用」的欄位會在遊戲中使用。` +
     (doc.imagePageCount ? `圖片卡包（${doc.imagePageCount} 個欄位）目前無法編輯，會原樣保留。` : '');
@@ -1324,7 +1490,7 @@ function renderCommunitySummary(doc) {
     return item?.info.title ? `「${item.info.title}」` : `ID ${id}`;
   });
   $('settings-community-text').textContent =
-    `已啟用 ${ids.length} 個 Steam 工作坊卡包：${names.join('、')}。工作坊卡包只能讀取，下載設定檔時啟用狀態會原樣保留。`;
+    `已啟用 ${ids.length} 個 Steam 工作坊卡包：${names.join('、')}。工作坊卡包只能讀取，儲存或下載設定檔時啟用狀態會原樣保留。`;
 }
 
 function onSlotChange(e) {
@@ -1390,7 +1556,7 @@ function downloadSettings() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast('已下載設定檔，請關閉遊戲後替換原本的設定檔');
+  toast('已下載設定檔，請關閉遊戲後再替換原本的設定檔（遊戲執行中會覆蓋設定檔，且要重開遊戲才會讀取新檔）');
 }
 
 async function copySettings() {
@@ -1564,6 +1730,9 @@ function updateMulti() {
   if (warning) showError($('multi-error'), warning);
   $('multi-copy').disabled = !ready;
   $('multi-download').disabled = !ready;
+  $('multi-download').textContent = desktop && mode === 'settings'
+    ? (state.settings?.filePath ? '儲存設定檔' : '另存設定檔…')
+    : '下載檔案';
 }
 
 /** 產生匯出內容；放入設定檔時會套用新的欄位對應 */
@@ -1612,9 +1781,13 @@ function multiRun(action) {
 
 function downloadMulti() {
   multiRun((out) => {
+    if (desktop && out.kind === 'settings') {
+      desktopSave(out.text, { saveAs: !state.settings?.filePath }).then((ok) => ok && $('dlg-multi').close());
+      return;
+    }
     downloadText(out.text, out.fileName);
     toast(out.kind === 'settings'
-      ? '已下載設定檔，請關閉遊戲後替換原本的設定檔'
+      ? '已下載設定檔，請關閉遊戲後再替換原本的設定檔（遊戲執行中會覆蓋設定檔，且要重開遊戲才會讀取新檔）'
       : `已下載「${out.fileName}」`);
   });
 }
@@ -1680,7 +1853,7 @@ async function desktopLoad(read, { confirmMessage } = {}) {
   }
   if (!file) return false;
   $('desktop-found').hidden = true;
-  return loadSettingsText(file.text, file.name, { filePath: file.path, errorNode, confirmMessage });
+  return loadSettingsText(file.text, file.name, { filePath: file.path, mtimeMs: file.mtimeMs, errorNode, confirmMessage });
 }
 
 /** Electron 會在錯誤訊息前加上 "Error invoking remote method …: Error: " */
@@ -1909,6 +2082,51 @@ function onWorkshopClick(e) {
   notice(lines);
 }
 
+/**
+ * 桌面版：把設定檔內容寫回原檔案（saveAs 為 true 或沒有來源路徑時另存新檔）。
+ * 主程序會以系統對話框確認、偵測檔案是否被遊戲改過，並在覆寫前備份原檔。
+ * @returns {Promise<boolean>} 是否已儲存
+ */
+async function desktopSave(text, { saveAs = false } = {}) {
+  if (!desktop || !state.settings) return false;
+  const { filePath, fileName, mtimeMs } = state.settings;
+  let result;
+  try {
+    result = saveAs || !filePath
+      ? await desktop.saveSettingsAs(text, filePath ?? fileName)
+      : await desktop.saveSettings(filePath, text, mtimeMs);
+  } catch (err) {
+    toast(`無法儲存設定檔：${cleanIpcError(err)}`);
+    return false;
+  }
+  if (!result?.saved) return false;
+  // 儲存後以寫入的內容作為新的基準，之後的輸出與「重新讀取」都以這個檔案為準
+  try {
+    state.settings.doc = parseSettings(text);
+  } catch { /* 內容由 buildSettings 產生，主程序也驗證過，理論上不會失敗 */ }
+  Object.assign(state.settings, { filePath: result.path, fileName: result.name, mtimeMs: result.mtimeMs });
+  saveSettingsState();
+  if ($('dlg-settings').open) renderSettings();
+  const message = `已儲存到「${result.name}」` + (result.backupPath ? '，原本的檔案已備份' : '') +
+    '。遊戲要重新啟動才會讀取新的設定檔';
+  toast(message, result.backupPath
+    ? { label: '顯示備份', run: () => desktop.revealSettings(result.backupPath) }
+    : undefined);
+  return true;
+}
+
+function saveSettingsToDisk(saveAs) {
+  if (!state.settings || !confirmSettingsErrors()) return;
+  let text;
+  try {
+    text = settingsOutput();
+  } catch (err) {
+    toast(`無法產生設定檔：${err.message}`);
+    return;
+  }
+  desktopSave(text, { saveAs });
+}
+
 /** 網頁版在電腦上開啟時判斷為桌面用戶（排除手機、平板，包含回報為 Mac 的 iPad） */
 function isDesktopBrowser() {
   const uaData = navigator.userAgentData;
@@ -1929,10 +2147,119 @@ function initDesktopHint() {
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* 桌面版：檢查更新                                                    */
+/* ------------------------------------------------------------------ */
+
+/** 預設啟動時自動檢查，使用者可以在「檢查更新」對話框中關閉 */
+function updateAutoCheck() {
+  return storage.getItem(STORAGE_UPDATE_AUTO) !== 'off';
+}
+
+function releaseLink(result, text = '下載新版本') {
+  return el('a', { href: result.url, target: '_blank', rel: 'noopener', textContent: text });
+}
+
+function showUpdateNotice(result) {
+  $('update-notice-text').replaceChildren(
+    `有新版本 ${result.latest} 可以下載（目前為 ${result.current}）。`, releaseLink(result));
+  $('update-notice').hidden = false;
+  $('update-notice').dataset.version = result.latest;
+}
+
+/** 啟動時檢查；有新版本且沒有被略過時顯示通知，失敗時不打擾使用者 */
+async function autoCheckUpdate() {
+  if (!updateAutoCheck()) return;
+  let result;
+  try {
+    result = await desktop.checkUpdate();
+  } catch {
+    return;
+  }
+  if (result?.status === 'available' && storage.getItem(STORAGE_UPDATE_SKIP) !== result.latest) {
+    showUpdateNotice(result);
+  }
+}
+
+async function manualCheckUpdate() {
+  const status = $('update-status');
+  const btn = $('update-check');
+  status.replaceChildren('正在檢查…');
+  btn.disabled = true;
+  let result;
+  try {
+    result = await desktop.checkUpdate();
+  } catch (err) {
+    result = { status: 'error', message: cleanIpcError(err) };
+  } finally {
+    btn.disabled = false;
+  }
+  const current = result.current ? `目前版本：${result.current}。` : '';
+  switch (result.status) {
+    case 'available':
+      status.replaceChildren(`${current}有新版本 ${result.latest}！`, releaseLink(result));
+      // 使用者主動檢查時，即使之前略過這個版本也再次顯示
+      storage.removeItem(STORAGE_UPDATE_SKIP);
+      showUpdateNotice(result);
+      break;
+    case 'latest':
+      status.replaceChildren(`${current}已經是最新版本。`);
+      break;
+    case 'dev':
+      status.replaceChildren(`${current}開發版本不檢查更新，正式版本請到「所有版本」下載。`);
+      break;
+    default:
+      status.replaceChildren(`${current}無法檢查更新：${result.message ?? '未知的錯誤'}`);
+  }
+}
+
+/** 每次啟動時提示正在使用開發版本（不是從 v* 標籤建置的版本） */
+async function showDevNotice() {
+  let build;
+  try {
+    build = (await desktop.info()).build;
+  } catch {
+    return;
+  }
+  if (!build?.dev) return;
+  const commit = build.commit
+    ? ['（commit ', el('a', { href: build.commitUrl, target: '_blank', rel: 'noopener', textContent: build.commit }), '）']
+    : [];
+  $('dev-notice-text').replaceChildren(
+    '你正在使用開發版本', ...commit, '，可能不穩定。正式版本請到 ',
+    el('a', { href: 'https://github.com/felix920506/disasterpr-editor/releases/latest', target: '_blank', rel: 'noopener', textContent: 'GitHub Releases' }),
+    ' 下載。');
+  $('dev-notice').hidden = false;
+}
+
+function initUpdate() {
+  $('btn-update').hidden = false;
+  $('btn-update').addEventListener('click', () => {
+    $('update-auto').checked = updateAutoCheck();
+    $('dlg-update').showModal();
+    manualCheckUpdate();
+  });
+  $('update-check').addEventListener('click', manualCheckUpdate);
+  $('update-auto').addEventListener('change', (e) => {
+    if (e.target.checked) storage.removeItem(STORAGE_UPDATE_AUTO);
+    else storage.trySet(STORAGE_UPDATE_AUTO, 'off');
+  });
+  $('dev-notice-close').addEventListener('click', () => { $('dev-notice').hidden = true; });
+  showDevNotice();
+  $('update-notice-close').addEventListener('click', () => { $('update-notice').hidden = true; });
+  $('update-notice-skip').addEventListener('click', () => {
+    storage.trySet(STORAGE_UPDATE_SKIP, $('update-notice').dataset.version ?? '');
+    $('update-notice').hidden = true;
+    toast('有更新的版本時會再通知你');
+  });
+  autoCheckUpdate();
+}
+
 function initDesktop() {
   initDesktopHint();
   if (!desktop) return;
   document.documentElement.dataset.desktop = 'true';
+  initUpdate();
   $('desktop-find').addEventListener('click', desktopFind);
   $('desktop-choose').addEventListener('click', () => desktopLoad(() => desktop.chooseSettings()));
   $('desktop-revoke').addEventListener('click', async () => {
@@ -1948,6 +2275,8 @@ function initDesktop() {
   $('workshop-list').addEventListener('click', onWorkshopClick);
   $('workshop-refresh').addEventListener('click', () => workshopLoad(() => desktop.findWorkshop()));
   $('workshop-choose').addEventListener('click', () => workshopLoad(() => desktop.chooseWorkshop()));
+  $('settings-save').addEventListener('click', () => saveSettingsToDisk(false));
+  $('settings-save-as').addEventListener('click', () => saveSettingsToDisk(true));
   $('settings-reveal').addEventListener('click', () => {
     if (state.settings?.filePath) desktop.revealSettings(state.settings.filePath);
   });
@@ -1971,6 +2300,13 @@ function init() {
   $('btn-merge').addEventListener('click', openMerge);
   $('merge-list').addEventListener('change', updateMergePreview);
   $('merge-confirm').addEventListener('click', confirmMerge);
+
+  $('btn-diff').addEventListener('click', openDiff);
+  for (const id of ['diff-a', 'diff-b', 'diff-ignore-order', 'diff-full']) {
+    $(id).addEventListener('change', renderDiff);
+  }
+  $('diff-swap').addEventListener('click', swapDiff);
+  $('diff-copy').addEventListener('click', copyDiff);
 
   $('btn-settings').addEventListener('click', openSettings);
   for (const id of ['settings-file', 'settings-file-2']) {

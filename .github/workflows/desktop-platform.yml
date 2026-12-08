@@ -1,0 +1,112 @@
+name: 建置單一平台的桌面版
+
+# 由 desktop.yml 對每個平台各呼叫一次
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+
+jobs:
+  build:
+    runs-on: ${{ inputs.os }}
+    # 建置過程（npm ci 等）只有讀取權限
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      # 版本號在建置時填入：推送 v* 標籤時為標籤的版本號（v0.1 → 0.1.0），
+      # 其他建置為開發版本 0.0.0-dev-<commit>，啟動時會提示使用者
+      - name: 決定版本號
+        id: version
+        shell: bash
+        run: |
+          version=$(node scripts/build-version.mjs)
+          echo "版本號：$version"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+        env:
+          # PR 使用 PR 分支最新的 commit，而不是 GitHub 產生的合併 commit
+          BUILD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      # macOS：有設定 Apple 憑證的 secrets 時以 Developer ID 簽章並公證，使用者下載後可以直接開啟；
+      # 沒有 secrets（例如在 fork 上執行）時建置未簽章版本。推送 v* 標籤時一定要簽章，缺少 secrets 就失敗。
+      # 只在 macOS 設定 CSC_LINK，避免 Windows 拿 Apple 的憑證去簽 exe。
+      - name: 設定 macOS 簽章與公證
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [ -n "$MAC_CERT_P12_BASE64" ] && [ -n "$APPLE_API_KEY_P8" ]; then
+            key="$RUNNER_TEMP/AuthKey.p8"
+            printf '%s' "$APPLE_API_KEY_P8" > "$key"
+            {
+              echo "CSC_LINK=$MAC_CERT_P12_BASE64"
+              echo "CSC_KEY_PASSWORD=$MAC_CERT_PASSWORD"
+              echo "APPLE_API_KEY=$key"
+              echo "APPLE_API_KEY_ID=$APPLE_API_KEY_ID"
+              echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"
+            } >> "$GITHUB_ENV"
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+            echo "將以 Developer ID 簽章並公證"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "::error::發布版本需要簽章，但沒有設定 MAC_CERT_P12_BASE64／APPLE_API_KEY_P8 等 secrets"
+            exit 1
+          else
+            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
+            echo "::warning::沒有 Apple 憑證的 secrets，建置未簽章版本"
+          fi
+        env:
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      - name: 建置安裝檔
+        # PowerShell 會把 -c.extraMetadata 從句點處拆開，因此一律用 bash
+        shell: bash
+        run: |
+          # Windows 與 Linux 不簽章
+          if [ "$RUNNER_OS" != macOS ]; then export CSC_IDENTITY_AUTO_DISCOVERY=false; fi
+          npx electron-builder --publish never -c.extraMetadata.version=${{ steps.version.outputs.value }}
+      - name: 檢查 macOS 簽章與公證
+        if: runner.os == 'macOS' && env.SIGNED == 'true'
+        shell: bash
+        run: |
+          app=$(ls -d dist/mac*/*.app | head -1)
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=4 "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ inputs.os }}
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.AppImage
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-${{ inputs.os }}
+          path: artifacts
+      # 其他平台與 Discord 機器人的 workflow 也會在同一個標籤建立 Release，誰先執行都可以
+      - name: 上傳到 GitHub Release
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes || true
+          fi
+          gh release upload "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

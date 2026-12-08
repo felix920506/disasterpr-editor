@@ -122,6 +122,142 @@ export function detectInputStyle(text) {
   return InputStyle.ASCII;
 }
 
+/* ------------------------------------------------------------------ */
+/* 修復被其他軟體改動過的 JSON                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 部分通訊軟體會把文字表情（例如 `:[`）自動換成表情符號，讓 JSON 無法解析。
+ * 在字串以外的位置，合法 JSON 只會出現 `{}[]:,"`、空白、數字與 true/false/null，
+ * 所以出現在那裡的表情符號一定是被改動過的，可以安全地換回去。
+ *
+ * 每個表情符號對應「可能的原始文字」，只列出能出現在 JSON 結構中的組合
+ * （例如 `:(` 不可能是合法 JSON，所以不列）。
+ */
+const FROWN = [':[', ':{'];
+const EMOTICON_CANDIDATES = new Map([
+  ['\u{1F641}', FROWN], // 🙁
+  ['☹', FROWN], // ☹
+  ['\u{1F61E}', FROWN], // 😞
+  ['\u{1F61F}', FROWN], // 😟
+  ['\u{1F626}', FROWN], // 😦
+  ['\u{1F615}', FROWN], // 😕
+  ['\u{1F63A}', [':3']], // 😺
+  ['\u{1F62E}', [':0']], // 😮
+  ['\u{1F62F}', [':0']], // 😯
+]);
+/** 不在對照表中的表情符號，依序嘗試這些原始文字 */
+const FALLBACK_CANDIDATES = [':[', ':{', ':3', ':0'];
+/** 智慧型引號（字串以外的位置一律視為 `"`） */
+const CURLY_QUOTES = new Set(['“', '”', '„', '‟', '″', '＂']);
+/** 表情符號後面可能附帶的變化選擇符與膚色 */
+const EMOJI_TRAILER = /^[︎️\u{1F3FB}-\u{1F3FF}]$/u;
+const PICTOGRAPHIC = /^\p{Extended_Pictographic}$/u;
+/** 嘗試組合的上限，避免大量表情符號時耗時過久 */
+const MAX_REPAIR_ATTEMPTS = 512;
+
+/**
+ * 嘗試修復被其他軟體改動過的 JSON 文字。
+ * 只會改動字串以外的位置，卡片內容不會被修改；修復後的文字必須能通過 JSON.parse。
+ *
+ * @param {string} text
+ * @returns {{text: string, data: unknown, fixes: {found: string, replacement: string}[]} | null}
+ *   無需修復或無法修復時回傳 null
+ */
+export function repairMangledJSON(text) {
+  if (typeof text !== 'string') return null;
+  const chars = [...text];
+  /** 固定不變的片段，與 slots 交錯排列：parts[0] slot[0] parts[1] ... */
+  const parts = [];
+  /** @type {{found: string, candidates: string[]}[]} */
+  const slots = [];
+  let buf = '';
+  let inString = false;
+  let curlyString = false; // 字串是否由智慧型引號開頭
+  let escaped = false;
+  let quoteFixes = 0;
+
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (c === '\\') {
+        escaped = true;
+      } else if (c === '"' || (curlyString && CURLY_QUOTES.has(c))) {
+        // 由智慧型引號開頭的字串，結尾也可能是智慧型引號
+        inString = false;
+        if (c !== '"') {
+          buf += '"';
+          quoteFixes++;
+          continue;
+        }
+      }
+      buf += c;
+      continue;
+    }
+    if (c === '"' || CURLY_QUOTES.has(c)) {
+      inString = true;
+      curlyString = c !== '"';
+      if (curlyString) quoteFixes++;
+      buf += '"';
+      continue;
+    }
+    if (PICTOGRAPHIC.test(c)) {
+      let found = c;
+      while (i + 1 < chars.length && EMOJI_TRAILER.test(chars[i + 1])) found += chars[++i];
+      const known = EMOTICON_CANDIDATES.get(c) ?? [];
+      const candidates = [...new Set([...known, ...FALLBACK_CANDIDATES])];
+      parts.push(buf);
+      buf = '';
+      slots.push({ found, candidates });
+      continue;
+    }
+    buf += c;
+  }
+  parts.push(buf);
+
+  if (!slots.length && !quoteFixes) return null;
+
+  // 依序嘗試每個表情符號的可能原文，找出第一個能解析的組合
+  let attempts = 0;
+  const choice = [];
+  const search = (k, acc) => {
+    if (k === slots.length) {
+      if (++attempts > MAX_REPAIR_ATTEMPTS) return null;
+      const candidate = acc + parts[k];
+      try {
+        return { text: candidate, data: JSON.parse(candidate) };
+      } catch {
+        return null;
+      }
+    }
+    for (const r of slots[k].candidates) {
+      choice[k] = r;
+      const found = search(k + 1, acc + parts[k] + r);
+      if (found) return found;
+      if (attempts > MAX_REPAIR_ATTEMPTS) return null;
+    }
+    return null;
+  };
+  const result = search(0, '');
+  if (!result) return null;
+
+  const fixes = slots.map((s, k) => ({ found: s.found, replacement: choice[k] }));
+  if (quoteFixes) fixes.push({ found: '“”', replacement: '"' });
+  return { ...result, fixes };
+}
+
+function describeRepair(fixes) {
+  const counts = new Map();
+  for (const f of fixes) {
+    const key = f.found === '“”' ? '智慧型引號 “ ” → "' : `${f.found} → ${f.replacement}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const list = [...counts].map(([k, n]) => (n > 1 ? `${k}（${n} 處）` : k)).join('、');
+  return `內容被其他軟體（例如通訊軟體）改動過，已自動修復：${list}`;
+}
+
 function typeName(v) {
   if (v === null) return 'null';
   if (Array.isArray(v)) return '陣列';
@@ -132,22 +268,33 @@ function typeName(v) {
  * 將遊戲匯出的卡包 JSON 文字解析為卡包物件。
  * 新舊版本（\uXXXX 或原始字元）皆可解析。
  *
+ * 若 JSON 無法解析，預設會嘗試修復被其他軟體改動過的內容（見 repairMangledJSON），
+ * 修復成功時 repaired 為 true，並在 notices 中說明；可用 `{ repair: false }` 停用。
+ *
  * @param {string} text
- * @returns {{pack: object, inputStyle: string, notices: string[]}}
+ * @param {{repair?: boolean}} [options]
+ * @returns {{pack: object, inputStyle: string, notices: string[], repaired: boolean}}
  * @throws {CardPackError} 格式錯誤時
  */
-export function parsePack(text) {
+export function parsePack(text, { repair = true } = {}) {
   if (typeof text !== 'string') throw new CardPackError('輸入必須是文字');
-  const trimmed = text.replace(/^﻿/, '').trim();
+  let trimmed = text.replace(/^﻿/, '').trim();
   if (!trimmed) throw new CardPackError('輸入內容是空的');
 
   let data;
+  let repairNotice = null;
   try {
     data = JSON.parse(trimmed);
   } catch (err) {
-    throw new CardPackError(`不是有效的 JSON：${err.message}`, { cause: err });
+    const fixed = repair ? repairMangledJSON(trimmed) : null;
+    if (!fixed) throw new CardPackError(`不是有效的 JSON：${err.message}`, { cause: err });
+    trimmed = fixed.text;
+    data = fixed.data;
+    repairNotice = describeRepair(fixed.fixes);
   }
-  return { ...fromJSON(data), inputStyle: detectInputStyle(trimmed) };
+  const result = fromJSON(data);
+  if (repairNotice) result.notices.unshift(repairNotice);
+  return { ...result, inputStyle: detectInputStyle(trimmed), repaired: repairNotice !== null };
 }
 
 /**
@@ -508,6 +655,239 @@ export function addItemsToPack(target, { answers = [], questions = [] } = {}, { 
     skippedAnswers,
     skippedQuestions,
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* 比較卡包差異（類似 diff）                                           */
+/* ------------------------------------------------------------------ */
+
+/** 差異中每一行的類型 */
+export const DiffOp = Object.freeze({
+  /** 兩邊都有 */
+  SAME: 'same',
+  /** 只有 A（舊）有，B 沒有 */
+  REMOVED: 'removed',
+  /** 只有 B（新）有，A 沒有 */
+  ADDED: 'added',
+});
+
+/**
+ * Myers 差異演算法（與 GNU diff 相同的 O((N+M)D) 演算法），找出把 a 變成 b 的最短編輯。
+ * @param {string[]} a 比對鍵
+ * @param {string[]} b 比對鍵
+ * @returns {{op: string, indexA: number|null, indexB: number|null}[]}
+ */
+function myersDiff(a, b) {
+  const n = a.length;
+  const m = b.length;
+  const max = n + m;
+  // v[k] = 對角線 k 上目前走到最遠的 x；以 offset 將 k 轉為非負索引
+  const offset = max + 1;
+  const v = new Int32Array(2 * max + 3);
+  // trace[d] = 第 d 步開始前，對角線 -d-1..d+1 的 v 值
+  const trace = [];
+  let found = -1;
+  for (let d = 0; d <= max && found < 0; d++) {
+    trace.push(v.slice(offset - d - 1, offset + d + 2));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])
+        ? v[offset + k + 1]
+        : v[offset + k - 1] + 1;
+      let y = x - k;
+      while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+      v[offset + k] = x;
+      if (x >= n && y >= m) { found = d; break; }
+    }
+  }
+
+  // 從終點往回追，得到相反順序的編輯
+  const ops = [];
+  let x = n;
+  let y = m;
+  for (let d = found; d > 0; d--) {
+    const snap = trace[d];
+    const at = (k) => snap[k + d + 1];
+    const k = x - y;
+    const prevK = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1;
+    const prevX = at(prevK);
+    const prevY = prevX - prevK;
+    while (x > prevX && y > prevY) {
+      x--; y--;
+      ops.push({ op: DiffOp.SAME, indexA: x, indexB: y });
+    }
+    if (x === prevX) {
+      y--;
+      ops.push({ op: DiffOp.ADDED, indexA: null, indexB: y });
+    } else {
+      x--;
+      ops.push({ op: DiffOp.REMOVED, indexA: x, indexB: null });
+    }
+  }
+  while (x > 0 && y > 0) {
+    x--; y--;
+    ops.push({ op: DiffOp.SAME, indexA: x, indexB: y });
+  }
+  return ops.reverse();
+}
+
+/**
+ * 不考慮順序的比較：依出現次數配對相同項目，A 多出來的為刪除、B 多出來的為新增。
+ * 回傳的順序為 A 的項目（相同或刪除，依 A 的順序），接著 B 新增的項目（依 B 的順序）。
+ */
+function unorderedDiff(a, b) {
+  const pool = new Map();
+  b.forEach((key, i) => {
+    if (!pool.has(key)) pool.set(key, []);
+    pool.get(key).push(i);
+  });
+  const ops = [];
+  const matched = new Set();
+  a.forEach((key, i) => {
+    const queue = pool.get(key);
+    if (queue?.length) {
+      const j = queue.shift();
+      matched.add(j);
+      ops.push({ op: DiffOp.SAME, indexA: i, indexB: j });
+    } else {
+      ops.push({ op: DiffOp.REMOVED, indexA: i, indexB: null });
+    }
+  });
+  b.forEach((_, j) => {
+    if (!matched.has(j)) ops.push({ op: DiffOp.ADDED, indexA: null, indexB: j });
+  });
+  return ops;
+}
+
+/**
+ * 比較兩個項目清單。
+ * @template T
+ * @param {T[]} a 舊的清單
+ * @param {T[]} b 新的清單
+ * @param {(item: T) => string} keyOf 比對鍵（例如忽略前後空白）
+ * @param {{ignoreOrder?: boolean}} [options] ignoreOrder：不考慮順序，只比較有哪些項目
+ * @returns {{ops: {op: string, item: T, indexA: number|null, indexB: number|null}[], added: number, removed: number, same: number}}
+ */
+export function diffItems(a, b, keyOf, { ignoreOrder = false } = {}) {
+  const keysA = a.map(keyOf);
+  const keysB = b.map(keyOf);
+  const raw = ignoreOrder ? unorderedDiff(keysA, keysB) : myersDiff(keysA, keysB);
+  const counts = { added: 0, removed: 0, same: 0 };
+  const ops = raw.map((o) => {
+    counts[o.op]++;
+    return { ...o, item: o.op === DiffOp.ADDED ? b[o.indexB] : a[o.indexA] };
+  });
+  return { ops, ...counts };
+}
+
+/**
+ * 比較兩個卡包（A 為舊、B 為新），類似 diff 指令比較兩個檔案。
+ * 題目與答案的比對方式與重複判斷相同（忽略前後空白）。
+ * @param {object} a
+ * @param {object} b
+ * @param {{ignoreOrder?: boolean}} [options]
+ * @returns {{
+ *   identical: boolean,
+ *   fields: {field: string, a: unknown, b: unknown}[],
+ *   questions: ReturnType<typeof diffItems>,
+ *   answers: ReturnType<typeof diffItems>,
+ *   images: {added: number, removed: number},
+ * }}
+ */
+export function diffPacks(a, b, options = {}) {
+  const fields = ['label', 'mode']
+    .filter((f) => (a[f] ?? '') !== (b[f] ?? ''))
+    .map((field) => ({ field, a: a[field], b: b[field] }));
+  const questions = diffItems(a.questions ?? [], b.questions ?? [], questionKey, options);
+  const answers = diffItems(a.answers ?? [], b.answers ?? [], answerKey, options);
+  const images = { added: 0, removed: 0 };
+  for (const key of ['imageAnswers', 'imageQuestions']) {
+    const d = diffItems(a[key] ?? [], b[key] ?? [], imageKey, { ignoreOrder: true });
+    images.added += d.added;
+    images.removed += d.removed;
+  }
+  const changed = (d) => d.added + d.removed > 0;
+  return {
+    identical: !fields.length && !changed(questions) && !changed(answers) && !images.added && !images.removed,
+    fields,
+    questions,
+    answers,
+    images,
+  };
+}
+
+/**
+ * 將差異分成區塊（hunk），每個區塊包含變更與前後 context 個相同項目，與 diff -U 相同。
+ * @param {{op: string, indexA: number|null, indexB: number|null}[]} ops
+ * @param {number} [context]
+ * @returns {{startA: number, countA: number, startB: number, countB: number, ops: object[]}[]}
+ *   startA／startB 為 1 起算的位置（與 diff 相同，數量為 0 時為前一個位置）
+ */
+export function diffHunks(ops, context = 3) {
+  const changes = [];
+  ops.forEach((o, i) => { if (o.op !== DiffOp.SAME) changes.push(i); });
+  const ranges = [];
+  for (const i of changes) {
+    const from = Math.max(0, i - context);
+    const to = Math.min(ops.length, i + context + 1);
+    const last = ranges[ranges.length - 1];
+    if (last && from <= last.to) last.to = Math.max(last.to, to);
+    else ranges.push({ from, to });
+  }
+  return ranges.map(({ from, to }) => {
+    const slice = ops.slice(from, to);
+    // 區塊開始前已經過的 A、B 項目數
+    let beforeA = 0;
+    let beforeB = 0;
+    for (const o of ops.slice(0, from)) {
+      if (o.op !== DiffOp.ADDED) beforeA++;
+      if (o.op !== DiffOp.REMOVED) beforeB++;
+    }
+    const countA = slice.filter((o) => o.op !== DiffOp.ADDED).length;
+    const countB = slice.filter((o) => o.op !== DiffOp.REMOVED).length;
+    return {
+      startA: countA ? beforeA + 1 : beforeA,
+      countA,
+      startB: countB ? beforeB + 1 : beforeB,
+      countB,
+      ops: slice,
+    };
+  });
+}
+
+const DIFF_FIELD_LABELS = { label: '卡包名稱', mode: '類型' };
+const DIFF_PREFIX = { [DiffOp.SAME]: ' ', [DiffOp.REMOVED]: '-', [DiffOp.ADDED]: '+' };
+
+/**
+ * 將 diffPacks 的結果輸出為類似 diff -u 的文字。
+ * @param {ReturnType<typeof diffPacks>} diff
+ * @param {{labelA?: string, labelB?: string, context?: number, ignoreOrder?: boolean}} [options]
+ *   ignoreOrder 時不輸出 @@ 位置與相同項目，只列出新增與刪除
+ */
+export function formatDiff(diff, { labelA = 'A', labelB = 'B', context = 3, ignoreOrder = false } = {}) {
+  const lines = [`--- ${labelA}`, `+++ ${labelB}`];
+  if (diff.identical) {
+    lines.push('（兩個卡包的內容相同）');
+    return lines.join('\n');
+  }
+  for (const f of diff.fields) {
+    lines.push(`# ${DIFF_FIELD_LABELS[f.field] ?? f.field}`, `-${f.a ?? ''}`, `+${f.b ?? ''}`);
+  }
+  for (const [title, d, toText] of [['題目', diff.questions, questionToText], ['答案', diff.answers, String]]) {
+    if (!d.added && !d.removed) continue;
+    lines.push(`# ${title}（-${d.removed} +${d.added}）`);
+    const line = (o) => DIFF_PREFIX[o.op] + toText(o.item);
+    if (ignoreOrder) {
+      lines.push(...d.ops.filter((o) => o.op !== DiffOp.SAME).map(line));
+      continue;
+    }
+    for (const h of diffHunks(d.ops, context)) {
+      lines.push(`@@ -${h.startA},${h.countA} +${h.startB},${h.countB} @@`, ...h.ops.map(line));
+    }
+  }
+  if (diff.images.added || diff.images.removed) {
+    lines.push(`# 圖片項目（-${diff.images.removed} +${diff.images.added}）`);
+  }
+  return lines.join('\n');
 }
 
 /** 卡包是否有錯誤（不含警告） */

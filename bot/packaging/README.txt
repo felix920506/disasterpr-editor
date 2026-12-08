@@ -29,6 +29,7 @@
   data\backup\      每個卡包的 JSON 備份（遊戲的匯入格式，可直接貼到遊戲中）
 
 更新版本時，只要用新的 disasterpr-bot.exe 取代舊的即可，data 資料夾與 .env 請保留。
+有新版本時，機器人會在視窗中顯示下載連結（每天檢查一次；在 .env 中設定 UPDATE_CHECK=false 可關閉）。
 
 資料庫損毀時，先關閉機器人，在這個資料夾中開啟命令提示字元並執行：
 
@@ -42,6 +43,13 @@ Git 同步
 
 要把備份同步到 Git 遠端倉庫（例如 GitHub 私人倉庫）時，需要先安裝 Git for Windows
 （https://git-scm.com/download/win），再在 .env 中設定 GIT_REMOTE_URL。
+
+
+隱私權政策
+----------
+
+機器人會儲存哪些資料、會連線到哪裡：
+https://github.com/felix920506/disasterpr-editor/blob/main/PRIVACY.md
 
 
 第三方軟體

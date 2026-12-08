@@ -22,7 +22,7 @@ import {
   escapeNonAscii,
   nowTimestamp,
 } from './cardpack.js';
-import { addPack, getEntry } from './library.js';
+import { addPack, getEntry, createOrigin, OriginType } from './library.js';
 
 export const DECK_SHELF_KEY = 'deckShelfData';
 export const IMAGE_DECK_SHELF_KEY = 'imageDeckShelfData';
@@ -336,9 +336,10 @@ export function buildSettings(doc, { pages, selected, style } = {}) {
  * 卡包庫中已有相同內容（名稱、題目、答案皆相同）的卡包時會直接沿用，不會重複新增。
  * @param {object} library 卡包庫（library.js）
  * @param {ReturnType<typeof parseSettings>} doc
+ * @param {{fileName?: string}} [options] fileName：記錄在新卡包的來源中
  * @returns {{slots: {entryId: string|null, enabled: boolean}[], added: number, reused: number}}
  */
-export function linkSettingsToLibrary(library, doc) {
+export function linkSettingsToLibrary(library, doc, { fileName = 'settings.json' } = {}) {
   const existing = new Map();
   for (const entry of library.entries) {
     const key = pageContentKey(packToPage(entry.pack));
@@ -354,7 +355,10 @@ export function linkSettingsToLibrary(library, doc) {
     if (entry) {
       reused += 1;
     } else {
-      entry = addPack(library, pageToPack(page), { activate: false });
+      entry = addPack(library, pageToPack(page), {
+        activate: false,
+        origin: createOrigin(OriginType.SETTINGS, `${fileName}・欄位 ${i + 1}`),
+      });
       existing.set(key, entry);
       added += 1;
     }

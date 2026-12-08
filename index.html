@@ -63,6 +63,7 @@
         <div><dt>建立時間</dt><dd id="pack-created">—</dd></div>
         <div><dt>題目</dt><dd id="stat-questions">0</dd></div>
         <div><dt>答案</dt><dd id="stat-answers">0</dd></div>
+        <div class="meta-origin"><dt>來源</dt><dd><button type="button" id="pack-origin" class="origin-button">未記錄</button></dd></div>
       </dl>
       <div class="pack-actions">
         <button type="button" id="btn-pick">從其他卡包匯入</button>
@@ -292,6 +293,28 @@
         <span class="spacer"></span>
         <button value="cancel" formnovalidate>取消</button>
         <button type="button" id="pick-confirm" class="primary">匯入勾選項目</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 卡包來源 -->
+  <dialog id="dlg-origin" aria-labelledby="dlg-origin-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-origin-title">卡包來源</h2>
+      <p class="hint">記錄這個卡包最早是從哪裡來的。建立卡包時會自動記錄，之後編輯卡包內容不會改變；需要時可以在這裡手動修改。</p>
+      <div class="field">
+        <label for="origin-type">類型</label>
+        <select id="origin-type"></select>
+      </div>
+      <div class="field">
+        <label for="origin-detail">說明</label>
+        <input id="origin-detail" type="text" autocomplete="off" placeholder="例如：檔案名稱、原作者、網址">
+      </div>
+      <p class="hint" id="origin-info" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="close">取消</button>
+        <button type="button" id="origin-confirm" class="primary">儲存</button>
       </div>
     </form>
   </dialog>

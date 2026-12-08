@@ -10,14 +10,101 @@
  *   "activeId": "…",
  *   "entries": [
  *     { "id": "…", "importedStyle": "escaped" | "raw" | "ascii" | null,
- *       "updatedAt": 1700000000000, "pack": { …遊戲匯出格式的卡包… } }
+ *       "updatedAt": 1700000000000,
+ *       "origin": { "type": "import", "detail": "檔案名稱", "at": 1700000000000, "ref": "…", "edited": false },
+ *       "pack": { …遊戲匯出格式的卡包… } }
  *   ]
  * }
+ *
+ * origin 記錄卡包最早是從哪裡來的（建立時寫入，之後編輯卡包內容不會改變，使用者可以手動修改）。
+ * 舊版資料沒有 origin，讀取時視為「未記錄」。
  */
 import { fromJSON, toJSON, clonePack, nowTimestamp, mergePacks, CardPackError } from './cardpack.js';
 
 export const LIBRARY_VERSION = 1;
 export const DEFAULT_LIBRARY_KEY = 'disasterpr-editor:library';
+
+/* ------------------------------------------------------------------ */
+/* 來源記錄                                                            */
+/* ------------------------------------------------------------------ */
+
+/** 卡包來源類型 */
+export const OriginType = Object.freeze({
+  NEW: 'new',
+  IMPORT: 'import',
+  SETTINGS: 'settings',
+  WORKSHOP: 'workshop',
+  DUPLICATE: 'duplicate',
+  MERGE: 'merge',
+  OTHER: 'other',
+  UNKNOWN: 'unknown',
+});
+
+/** 來源類型的顯示名稱（依此順序列在選單中） */
+export const ORIGIN_LABELS = Object.freeze({
+  [OriginType.NEW]: '新建立',
+  [OriginType.IMPORT]: '手動匯入',
+  [OriginType.SETTINGS]: '遊戲設定檔',
+  [OriginType.WORKSHOP]: 'Steam 工作坊',
+  [OriginType.DUPLICATE]: '複製',
+  [OriginType.MERGE]: '合併',
+  [OriginType.OTHER]: '其他',
+  [OriginType.UNKNOWN]: '未記錄',
+});
+
+/** 說明文字長度上限 */
+export const ORIGIN_DETAIL_MAX = 500;
+
+/**
+ * 建立來源記錄。
+ * @param {string} type OriginType
+ * @param {string} [detail] 說明，例如檔案名稱、來源卡包名稱
+ * @param {{at?: number, ref?: string}} [options] ref：機器可讀的來源識別（例如工作坊物品 ID）
+ */
+export function createOrigin(type, detail = '', { at = Date.now(), ref } = {}) {
+  const origin = { type, detail: String(detail ?? '').slice(0, ORIGIN_DETAIL_MAX), at };
+  if (ref !== undefined && ref !== null && ref !== '') origin.ref = String(ref);
+  return origin;
+}
+
+/** 檢查並正規化來源記錄；格式不正確時回傳「未記錄」 */
+export function normalizeOrigin(raw) {
+  if (!raw || typeof raw !== 'object' || !Object.hasOwn(ORIGIN_LABELS, raw.type)) {
+    return createOrigin(OriginType.UNKNOWN, '', { at: null });
+  }
+  const origin = createOrigin(raw.type, typeof raw.detail === 'string' ? raw.detail : '', {
+    at: typeof raw.at === 'number' && Number.isFinite(raw.at) ? raw.at : null,
+    ref: typeof raw.ref === 'string' ? raw.ref : undefined,
+  });
+  if (raw.edited === true) origin.edited = true;
+  return origin;
+}
+
+/**
+ * 手動修改來源。類型改變時清除 ref（不再指向原本的來源）；記錄時間保留。
+ */
+export function setOrigin(entry, { type, detail }) {
+  if (!Object.hasOwn(ORIGIN_LABELS, type)) throw new CardPackError(`未知的來源類型：${type}`);
+  const prev = normalizeOrigin(entry.origin);
+  const origin = createOrigin(type, detail ?? '', {
+    at: prev.at ?? Date.now(),
+    ref: type === prev.type ? prev.ref : undefined,
+  });
+  origin.edited = true;
+  entry.origin = origin;
+  return origin;
+}
+
+/** 給使用者看的來源文字 */
+export function describeOrigin(origin) {
+  const o = normalizeOrigin(origin);
+  const label = ORIGIN_LABELS[o.type];
+  return o.detail ? `${label}：${o.detail}` : label;
+}
+
+/* ------------------------------------------------------------------ */
+/* 卡包庫                                                              */
+/* ------------------------------------------------------------------ */
 
 /** 產生唯一 ID */
 export function generateId() {
@@ -33,10 +120,10 @@ export function createLibrary() {
 /**
  * 建立卡包項目。
  * @param {object} pack 卡包
- * @param {{importedStyle?: string|null}} [options] importedStyle：匯入時偵測到的格式
+ * @param {{importedStyle?: string|null, origin?: object}} [options] importedStyle：匯入時偵測到的格式；origin：來源記錄
  */
-export function createEntry(pack, { importedStyle = null } = {}) {
-  return { id: generateId(), importedStyle, updatedAt: Date.now(), pack };
+export function createEntry(pack, { importedStyle = null, origin = createOrigin(OriginType.UNKNOWN, '', { at: null }) } = {}) {
+  return { id: generateId(), importedStyle, updatedAt: Date.now(), origin: normalizeOrigin(origin), pack };
 }
 
 /** 依 ID 取得項目 */
@@ -100,6 +187,7 @@ export function duplicateEntry(library, id, suffix = '（副本）') {
   pack.createdAt = nowTimestamp();
   return addPack(library, pack, {
     importedStyle: source.importedStyle,
+    origin: createOrigin(OriginType.DUPLICATE, `「${source.pack.label || '未命名卡包'}」`),
     index: library.entries.indexOf(source) + 1,
   });
 }
@@ -122,6 +210,7 @@ export function mergeEntries(library, ids, { label, removeSources = false } = {}
   const firstIndex = Math.min(...sources.map((e) => library.entries.indexOf(e)));
   const entry = addPack(library, pack, {
     importedStyle: styles.size === 1 ? [...styles][0] : null,
+    origin: createOrigin(OriginType.MERGE, sources.map((e) => `「${e.pack.label || '未命名卡包'}」`).join('、')),
     index: firstIndex + 1,
   });
   const removed = removeSources
@@ -149,6 +238,7 @@ export function serializeLibrary(library) {
       id: e.id,
       importedStyle: e.importedStyle ?? null,
       updatedAt: e.updatedAt,
+      origin: normalizeOrigin(e.origin),
       pack: toJSON(e.pack),
     })),
   });
@@ -186,6 +276,7 @@ export function parseLibrary(text) {
         id,
         importedStyle: typeof raw.importedStyle === 'string' ? raw.importedStyle : null,
         updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+        origin: normalizeOrigin(raw.origin),
         pack,
       });
     } catch {

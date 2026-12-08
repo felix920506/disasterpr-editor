@@ -88,6 +88,10 @@
 
 Windows 與 Linux 的位置是依 Unity 的 `persistentDataPath` 慣例推得，尚未在實機上確認。
 
+### 卡包來源
+
+每個卡包會記錄最早是從哪裡來的，顯示在卡包資訊的「來源」：新建立、手動匯入（檔案名稱或貼上的內容）、遊戲設定檔（檔案與欄位）、Steam 工作坊（卡包名稱與 ID）、複製（來源卡包）、合併（各來源卡包）。之後編輯卡包內容不會改變來源；按一下「來源」可以手動修改類型與說明（例如補上原作者或網址）。舊版編輯器建立的卡包顯示為「未記錄」。
+
 ### 儲存
 
 所有卡包會自動儲存在瀏覽器的 Local Storage（鍵名 `disasterpr-editor:library`，開啟中的設定檔為 `disasterpr-editor:settings`），重新整理或關閉頁面都不會遺失，左側列表下方會顯示儲存狀態。
@@ -164,7 +168,7 @@ getActiveEntry(lib).pack.answers.push('新答案');
 saveLibrary(localStorage, lib);       // 空間不足時丟出 CardPackError
 ```
 
-主要 API：`createLibrary`、`addPack`、`getEntry`、`getActiveEntry`、`setActive`、`removeEntry`、`insertEntry`、`duplicateEntry`、`mergeEntries`、`touchEntry`、`serializeLibrary`、`parseLibrary`、`loadLibrary`、`saveLibrary`。讀取時損毀的單一卡包會被略過並回報數量。
+主要 API：`createLibrary`、`addPack`、`getEntry`、`getActiveEntry`、`setActive`、`removeEntry`、`insertEntry`、`duplicateEntry`、`mergeEntries`、`touchEntry`、`createOrigin`／`setOrigin`／`describeOrigin`（卡包來源，`OriginType`）、`serializeLibrary`、`parseLibrary`、`loadLibrary`、`saveLibrary`。讀取時損毀的單一卡包會被略過並回報數量。
 
 ## 設定檔模組 `js/settings.js`
 

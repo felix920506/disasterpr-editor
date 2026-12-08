@@ -37,6 +37,13 @@ import {
   touchEntry,
   loadLibrary,
   saveLibrary,
+  OriginType,
+  ORIGIN_LABELS,
+  ORIGIN_DETAIL_MAX,
+  createOrigin,
+  normalizeOrigin,
+  setOrigin,
+  describeOrigin,
 } from './library.js';
 import {
   looksLikeSettings,
@@ -82,7 +89,7 @@ const state = {
 function ensureActiveEntry() {
   const lib = state.library;
   let entry = getActiveEntry(lib);
-  if (!entry) entry = addPack(lib, createPack());
+  if (!entry) entry = addPack(lib, createPack(), { origin: createOrigin(OriginType.NEW) });
   lib.activeId = entry.id;
   return entry;
 }
@@ -178,7 +185,7 @@ function loadFromStorage() {
     try {
       const { pack } = fromJSON(JSON.parse(legacy));
       if (packHasContent(pack)) {
-        addPack(state.library, pack);
+        addPack(state.library, pack, { origin: createOrigin(OriginType.OTHER, '舊版編輯器暫存的卡包') });
         messages.push('已將舊版編輯器暫存的卡包移到卡包列表');
       }
     } catch { /* 舊草稿損毀，略過 */ }
@@ -322,6 +329,44 @@ function renderMeta() {
   $('pack-label').value = pack.label;
   $('pack-mode').textContent = pack.mode;
   $('pack-created').textContent = formatDate(pack.createdAt);
+  const origin = describeOrigin(state.entry.origin);
+  $('pack-origin').textContent = origin;
+  $('pack-origin').title = `${origin}\n按一下修改來源`;
+}
+
+/* ------------------------------------------------------------------ */
+/* 卡包來源                                                            */
+/* ------------------------------------------------------------------ */
+
+function openOrigin() {
+  const origin = normalizeOrigin(state.entry.origin);
+  const select = $('origin-type');
+  select.replaceChildren(...Object.entries(ORIGIN_LABELS).map(([value, label]) => el('option', { value, textContent: label })));
+  select.value = origin.type;
+  $('origin-detail').value = origin.detail;
+  $('origin-detail').maxLength = ORIGIN_DETAIL_MAX;
+  const info = [];
+  if (origin.at) info.push(`記錄於 ${formatTime(origin.at)}`);
+  if (origin.edited) info.push('曾手動修改');
+  if (origin.ref && origin.type === OriginType.WORKSHOP) info.push(`連結到工作坊物品 ${origin.ref}（改變類型後會解除連結）`);
+  $('origin-info').textContent = info.join('・');
+  $('origin-info').hidden = !info.length;
+  $('dlg-origin').showModal();
+  $('origin-detail').focus();
+}
+
+function confirmOrigin() {
+  const type = $('origin-type').value;
+  const detail = $('origin-detail').value.trim();
+  const prev = normalizeOrigin(state.entry.origin);
+  if (type !== prev.type || detail !== prev.detail) {
+    setOrigin(state.entry, { type, detail });
+    touchEntry(state.entry);
+    scheduleSave();
+    renderMeta();
+    toast('已修改卡包來源');
+  }
+  $('dlg-origin').close();
 }
 
 function renderStats() {
@@ -404,7 +449,7 @@ function switchPack(id) {
 }
 
 function newPack() {
-  addPack(state.library, createPack());
+  addPack(state.library, createPack(), { origin: createOrigin(OriginType.NEW) });
   resetFilters();
   renderAll();
   scheduleSave();
@@ -731,7 +776,11 @@ const STYLE_NAMES = {
   [InputStyle.ASCII]: '僅含 ASCII 字元，新舊版本相同',
 };
 
+/** 匯入對話框文字框內容的來源檔案名稱（由檔案讀入時記錄，使用者修改內容後清除） */
+let importSourceName = null;
+
 function openImport() {
+  importSourceName = null;
   $('import-text').value = '';
   showError($('import-error'), null);
   $('dlg-import').showModal();
@@ -742,6 +791,7 @@ async function pasteFromClipboard() {
   try {
     const text = await navigator.clipboard.readText();
     $('import-text').value = text;
+    importSourceName = null;
     showError($('import-error'), null);
   } catch {
     showError($('import-error'), '無法讀取剪貼簿，請點選文字框後手動貼上（Ctrl+V 或 ⌘V）。');
@@ -758,6 +808,7 @@ async function readFileToTextarea(file) {
   }
   try {
     $('import-text').value = await file.text();
+    importSourceName = file.name;
     showError($('import-error'), null);
   } catch {
     showError($('import-error'), '無法讀取檔案');
@@ -772,10 +823,16 @@ function dropPristinePlaceholder() {
   }
 }
 
-/** 匯入的卡包會新增為新的卡包，不會覆蓋現有卡包 */
-function addImported(result) {
+/**
+ * 匯入的卡包會新增為新的卡包，不會覆蓋現有卡包
+ * @param {string} source 來源說明（檔案名稱或「貼上的內容」）
+ */
+function addImported(result, source) {
   dropPristinePlaceholder();
-  addPack(state.library, result.pack, { importedStyle: result.inputStyle });
+  addPack(state.library, result.pack, {
+    importedStyle: result.inputStyle,
+    origin: createOrigin(OriginType.IMPORT, source),
+  });
   return `「${packDisplayName(result.pack)}」：${result.pack.questions.length} 個題目、${result.pack.answers.length} 個答案，格式為${STYLE_NAMES[result.inputStyle]}`;
 }
 
@@ -809,7 +866,7 @@ function confirmImport() {
     showError($('import-error'), err instanceof CardPackError ? err.message : `匯入失敗：${err.message}`);
     return;
   }
-  const summary = addImported(result);
+  const summary = addImported(result, importSourceName ?? '貼上的內容');
   $('dlg-import').close();
   finishImport([`已匯入${summary}。`, ...result.notices]);
 }
@@ -830,7 +887,7 @@ async function importFiles(files) {
         continue;
       }
       const result = parsePack(text);
-      ok.push(addImported(result));
+      ok.push(addImported(result, file.name));
       extra.push(...result.notices.map((n) => `${file.name}：${n}`));
     } catch (err) {
       failed.push(`${file.name}：${err instanceof CardPackError ? err.message : err.message}`);
@@ -1149,7 +1206,7 @@ function loadSettingsText(text, fileName, { open = true, errorNode = null, fileP
   if (state.settings && !confirm(confirmMessage ?? '已經有開啟中的設定檔，要改為開啟新的設定檔嗎？\n（卡包列表中的卡包會保留）')) return false;
 
   dropPristinePlaceholder();
-  const { slots, added, reused } = linkSettingsToLibrary(state.library, doc);
+  const { slots, added, reused } = linkSettingsToLibrary(state.library, doc, { fileName });
   if (!getActiveEntry(state.library) || !getEntry(state.library, state.library.activeId)) {
     state.library.activeId = slots.find((x) => x.entryId)?.entryId ?? null;
   }
@@ -1730,8 +1787,10 @@ function openWorkshop() {
   if (!workshop) workshopLoad(() => desktop.findWorkshop());
 }
 
-/** 我的卡包中與工作坊卡包內容相同（名稱、題目、答案皆相同）的卡包 */
-function findWorkshopCopy(pack) {
+/** 我的卡包中從這個工作坊卡包複製來的卡包（依來源記錄），或內容相同（名稱、題目、答案皆相同）的卡包 */
+function findWorkshopCopy(item, pack) {
+  const byOrigin = state.library.entries.find((e) => e.origin?.type === OriginType.WORKSHOP && e.origin.ref === item.fileId);
+  if (byOrigin) return byOrigin;
   const key = pageContentKey(packToPage(pack));
   return state.library.entries.find((e) => pageContentKey(packToPage(e.pack)) === key) ?? null;
 }
@@ -1782,7 +1841,7 @@ function workshopItemNode(item) {
   if (info.tags.length) meta.append(el('br'), `標籤：${info.tags.join('、')}`);
   if (convertError) meta.append(el('br'), el('span', { class: 'err', textContent: `無法讀取：${convertError}` }));
 
-  const copy = converted ? findWorkshopCopy(converted.pack) : null;
+  const copy = converted ? findWorkshopCopy(item, converted.pack) : null;
   const actions = el('div', { class: 'workshop-actions' },
     el('button', {
       type: 'button',
@@ -1831,14 +1890,15 @@ function onWorkshopClick(e) {
     toast(`無法複製：${err.message}`);
     return;
   }
-  const existing = findWorkshopCopy(result.pack);
+  const existing = findWorkshopCopy(item, result.pack);
   $('dlg-workshop').close();
   if (existing) {
     switchPack(existing.id);
     return;
   }
   dropPristinePlaceholder();
-  addPack(state.library, result.pack);
+  const detail = `「${item.info.title || '未命名'}」` + (item.fileId ? `（ID ${item.fileId}）` : '');
+  addPack(state.library, result.pack, { origin: createOrigin(OriginType.WORKSHOP, detail, { ref: item.fileId }) });
   resetFilters();
   renderAll();
   saveNow();
@@ -1905,6 +1965,8 @@ function init() {
   $('btn-new').addEventListener('click', newPack);
   $('btn-duplicate').addEventListener('click', duplicateCurrentPack);
   $('btn-delete').addEventListener('click', deleteCurrentPack);
+  $('pack-origin').addEventListener('click', openOrigin);
+  $('origin-confirm').addEventListener('click', confirmOrigin);
 
   $('btn-merge').addEventListener('click', openMerge);
   $('merge-list').addEventListener('change', updateMergePreview);
@@ -1980,7 +2042,10 @@ function init() {
     e.target.value = '';
   });
   $('import-confirm').addEventListener('click', confirmImport);
-  $('import-text').addEventListener('input', () => showError($('import-error'), null));
+  $('import-text').addEventListener('input', () => {
+    importSourceName = null;
+    showError($('import-error'), null);
+  });
 
   for (const radio of document.querySelectorAll('input[name="export-style"]')) {
     radio.addEventListener('change', () => {

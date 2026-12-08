@@ -243,6 +243,14 @@ button.danger:hover { background: var(--error-soft); border-color: var(--error);
 .meta div { min-width: 64px; }
 .meta dt { font-size: 0.8rem; color: var(--text-muted); }
 .meta dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.meta-origin { min-width: 0; max-width: 100%; }
+.origin-button {
+  display: block; max-width: 18em; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none;
+  color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-decoration: underline dotted; text-underline-offset: 3px;
+}
+.origin-button:hover { color: var(--accent); }
 
 /* ---------- 驗證摘要 ---------- */
 

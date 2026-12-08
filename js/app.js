@@ -22,6 +22,10 @@ import {
   answerKey,
   questionKey,
   questionToText,
+  DiffOp,
+  diffPacks,
+  diffHunks,
+  formatDiff,
 } from './cardpack.js';
 import {
   DEFAULT_LIBRARY_KEY,
@@ -368,6 +372,8 @@ function renderPackList() {
   $('btn-delete').disabled = library.entries.length === 1 && !packHasContent(state.pack);
   const single = library.entries.length < 2;
   $('btn-merge').disabled = single;
+  $('btn-diff').disabled = single;
+  $('btn-diff').title = single ? '需要至少兩個卡包才能比較' : '比較兩個卡包的差異';
   $('btn-pick').disabled = single;
   $('btn-merge').title = single ? '需要至少兩個卡包才能合併' : '選擇多個卡包合併為一個新卡包';
   $('btn-pick').title = single ? '需要至少兩個卡包' : '從其他卡包勾選題目或答案加入目前卡包';
@@ -980,6 +986,149 @@ function confirmMerge() {
       saveNow();
     },
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* 比較卡包（diff）                                                    */
+/* ------------------------------------------------------------------ */
+
+const DIFF_CONTEXT = 3;
+const DIFF_SIGN = { [DiffOp.SAME]: '', [DiffOp.REMOVED]: '−', [DiffOp.ADDED]: '＋' };
+const DIFF_OP_LABEL = { [DiffOp.SAME]: '相同', [DiffOp.REMOVED]: '刪除', [DiffOp.ADDED]: '新增' };
+
+function diffEntries() {
+  return [getEntry(state.library, $('diff-a').value), getEntry(state.library, $('diff-b').value)];
+}
+
+function diffOptions() {
+  return { ignoreOrder: $('diff-ignore-order').checked };
+}
+
+function openDiff() {
+  const { entries } = state.library;
+  if (entries.length < 2) return;
+  const options = entries.map((e) => el('option', {
+    value: e.id,
+    textContent: `${packDisplayName(e.pack)}（${e.pack.questions.length} 題・${e.pack.answers.length} 答）`,
+  }));
+  $('diff-a').replaceChildren(...options);
+  $('diff-b').replaceChildren(...options.map((o) => o.cloneNode(true)));
+  const activeId = state.entry.id;
+  $('diff-a').value = activeId;
+  $('diff-b').value = entries.find((e) => e.id !== activeId).id;
+  renderDiff();
+  $('dlg-diff').showModal();
+}
+
+function swapDiff() {
+  const a = $('diff-a').value;
+  $('diff-a').value = $('diff-b').value;
+  $('diff-b').value = a;
+  renderDiff();
+}
+
+function diffLine(o, toText) {
+  return el('li', { class: `diff-line ${o.op}` },
+    el('span', { class: 'no', textContent: o.indexA === null ? '' : o.indexA + 1, title: 'A 中的位置' }),
+    el('span', { class: 'no', textContent: o.indexB === null ? '' : o.indexB + 1, title: 'B 中的位置' }),
+    el('span', { class: 'sign', textContent: DIFF_SIGN[o.op], title: DIFF_OP_LABEL[o.op] }),
+    el('span', { class: 'text', textContent: toText(o.item) }),
+  );
+}
+
+function diffGap(count) {
+  return el('li', { class: 'diff-line gap', textContent: `⋯ ${count} 個相同的項目 ⋯` });
+}
+
+/** 依選項產生要顯示的行：完整、只有變更（忽略順序時），或變更前後各 DIFF_CONTEXT 個相同項目 */
+function diffSectionLines(d, toText) {
+  const full = $('diff-full').checked;
+  if (full) return d.ops.map((o) => diffLine(o, toText));
+  if (diffOptions().ignoreOrder) {
+    const lines = d.ops.filter((o) => o.op !== DiffOp.SAME).map((o) => diffLine(o, toText));
+    return d.same ? [...lines, diffGap(d.same)] : lines;
+  }
+  const lines = [];
+  let shown = 0;
+  for (const h of diffHunks(d.ops, DIFF_CONTEXT)) {
+    const from = d.ops.indexOf(h.ops[0]);
+    if (from > shown) lines.push(diffGap(from - shown));
+    lines.push(...h.ops.map((o) => diffLine(o, toText)));
+    shown = from + h.ops.length;
+  }
+  if (shown < d.ops.length) lines.push(diffGap(d.ops.length - shown));
+  return lines;
+}
+
+function renderDiff() {
+  const [ea, eb] = diffEntries();
+  const result = $('diff-result');
+  if (!ea || !eb) return;
+  if (ea.id === eb.id) {
+    $('diff-summary').textContent = 'A 與 B 是同一個卡包，請選擇兩個不同的卡包。';
+    result.replaceChildren();
+    $('diff-copy').disabled = true;
+    return;
+  }
+  $('diff-copy').disabled = false;
+  const diff = diffPacks(ea.pack, eb.pack, diffOptions());
+  const sections = [];
+
+  if (diff.fields.length) {
+    const names = { label: '卡包名稱', mode: '類型' };
+    sections.push(el('section', { class: 'diff-section' },
+      el('h3', { textContent: '卡包資訊' }),
+      el('dl', { class: 'diff-fields' }, ...diff.fields.flatMap((f) => [
+        el('dt', { textContent: names[f.field] ?? f.field }),
+        el('dd', {},
+          el('span', { class: 'diff-sign removed', textContent: '− ' }), String(f.a ?? ''),
+          el('br'),
+          el('span', { class: 'diff-sign added', textContent: '＋ ' }), String(f.b ?? ''),
+        ),
+      ])),
+    ));
+  }
+  for (const [title, d, toText] of [['題目', diff.questions, questionToText], ['答案', diff.answers, String]]) {
+    if (!d.ops.length) continue;
+    const changed = d.added + d.removed > 0;
+    sections.push(el('section', { class: 'diff-section' },
+      el('h3', {},
+        title,
+        el('span', { class: 'count', textContent: changed ? `−${d.removed} ＋${d.added}・${d.same} 個相同` : `${d.same} 個，完全相同` }),
+      ),
+      ...(changed || $('diff-full').checked ? [el('ol', { class: 'diff-lines' }, ...diffSectionLines(d, toText))] : []),
+    ));
+  }
+  result.replaceChildren(...sections);
+
+  const q = diff.questions;
+  const a = diff.answers;
+  if (diff.identical) {
+    $('diff-summary').textContent = '兩個卡包的內容相同。';
+  } else {
+    $('diff-summary').textContent =
+      `從 A 到 B：題目 −${q.removed} ＋${q.added}、答案 −${a.removed} ＋${a.added}` +
+      (diff.fields.length ? '，卡包資訊不同' : '') +
+      (diff.images.added || diff.images.removed ? `，圖片項目 −${diff.images.removed} ＋${diff.images.added}` : '') + '。';
+  }
+}
+
+async function copyDiff() {
+  const [ea, eb] = diffEntries();
+  if (!ea || !eb || ea.id === eb.id) return;
+  const options = diffOptions();
+  const text = formatDiff(diffPacks(ea.pack, eb.pack, options), {
+    ...options,
+    labelA: packDisplayName(ea.pack),
+    labelB: packDisplayName(eb.pack),
+    context: DIFF_CONTEXT,
+  });
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('已複製差異');
+  } catch {
+    toast('無法複製到剪貼簿');
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1899,6 +2048,13 @@ function init() {
   $('btn-merge').addEventListener('click', openMerge);
   $('merge-list').addEventListener('change', updateMergePreview);
   $('merge-confirm').addEventListener('click', confirmMerge);
+
+  $('btn-diff').addEventListener('click', openDiff);
+  for (const id of ['diff-a', 'diff-b', 'diff-ignore-order', 'diff-full']) {
+    $(id).addEventListener('change', renderDiff);
+  }
+  $('diff-swap').addEventListener('click', swapDiff);
+  $('diff-copy').addEventListener('click', copyDiff);
 
   $('btn-settings').addEventListener('click', openSettings);
   for (const id of ['settings-file', 'settings-file-2']) {

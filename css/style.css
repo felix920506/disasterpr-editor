@@ -25,6 +25,10 @@
   --warning-soft: #fff4dc;
   --info-soft: #d1e5e9;
   --info: #0d3642;
+  --diff-add: #1d7a3a;
+  --diff-add-soft: #e3f6e8;
+  --diff-del: #b0362a;
+  --diff-del-soft: #fdecea;
   --focus: #00b3c6;
   --radius: 16px;
   --shadow: 0 4px 0 var(--card-edge), 0 8px 20px rgb(13 54 66 / 0.08);
@@ -59,6 +63,10 @@
     --warning-soft: #3a3a24;
     --info-soft: #11535f;
     --info: #d1e5e9;
+    --diff-add: #7fdc96;
+    --diff-add-soft: #1f4a3a;
+    --diff-del: #f39a8c;
+    --diff-del-soft: #4a2f33;
     --focus: #00d5dd;
     --shadow: 0 4px 0 var(--card-edge);
     color-scheme: dark;
@@ -92,6 +100,10 @@
   --warning-soft: #3a3a24;
   --info-soft: #11535f;
   --info: #d1e5e9;
+  --diff-add: #7fdc96;
+  --diff-add-soft: #1f4a3a;
+  --diff-del: #f39a8c;
+  --diff-del-soft: #4a2f33;
   --focus: #00d5dd;
   --shadow: 0 4px 0 var(--card-edge);
   color-scheme: dark;
@@ -200,7 +212,7 @@ input:focus-visible, textarea:focus-visible { outline-offset: -1px; }
 /* ---------- 卡包列表 ---------- */
 
 .sidebar { position: sticky; top: 72px; margin: 0; padding: 12px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 88px); }
-.sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .sidebar-head h2 { font-size: 0.95rem; margin: 0; }
 .sidebar-head button { min-height: 32px; padding: 0 10px; }
 .pack-list { list-style: none; margin: 0; padding: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
@@ -425,6 +437,35 @@ select {
 }
 
 .dialog-section { display: flex; flex-direction: column; gap: 10px; }
+
+/* 比較卡包 */
+.diff-pick { display: flex; gap: 8px 12px; align-items: flex-end; flex-wrap: wrap; }
+.diff-pick .field.grow { flex: 1 1 220px; min-width: 0; }
+.diff-pick select { width: 100%; }
+.diff-options { display: flex; gap: 8px 20px; flex-wrap: wrap; font-size: 0.9rem; }
+.diff-result { display: flex; flex-direction: column; gap: 12px; max-height: 50vh; overflow: auto; }
+.diff-result:empty { display: none; }
+.diff-section h3 { margin: 0 0 6px; font-size: 0.95rem; }
+.diff-section h3 .count { font-weight: 400; color: var(--text-muted); margin-left: 6px; }
+.diff-lines { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-size: 0.9rem; }
+.diff-line { display: grid; grid-template-columns: 2.6em 2.6em 1.4em 1fr; align-items: baseline; border-top: 1px solid var(--border); }
+.diff-line:first-child { border-top: 0; }
+.diff-line .no { color: var(--text-muted); font-size: 0.75rem; text-align: right; padding-right: 6px; font-variant-numeric: tabular-nums; }
+.diff-line .sign { text-align: center; font-weight: 800; }
+.diff-line .text { padding: 4px 8px 4px 0; overflow-wrap: anywhere; }
+.diff-line.added { background: var(--diff-add-soft); }
+.diff-line.added .sign { color: var(--diff-add); }
+.diff-line.removed { background: var(--diff-del-soft); }
+.diff-line.removed .sign { color: var(--diff-del); }
+.diff-line.removed .text { text-decoration: line-through; text-decoration-color: var(--diff-del); }
+.diff-line.same .text { color: var(--text-muted); }
+.diff-line.gap { display: block; padding: 2px 8px; background: var(--surface-2); color: var(--text-muted); font-size: 0.8rem; text-align: center; }
+.diff-sign { font-weight: 800; }
+.diff-sign.added { color: var(--diff-add); }
+.diff-sign.removed { color: var(--diff-del); }
+.diff-fields { margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 0.9rem; }
+.diff-fields dt { font-weight: 600; }
+.diff-fields dd { margin: 0; overflow-wrap: anywhere; }
 
 /* 桌面版：從電腦中讀取設定檔 */
 .desktop-box { display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; }

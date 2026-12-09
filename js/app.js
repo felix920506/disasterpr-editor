@@ -2064,11 +2064,41 @@ function onWorkshopClick(e) {
     return;
   }
   const existing = findWorkshopCopy(item, result.pack);
-  $('dlg-workshop').close();
   if (existing) {
+    $('dlg-workshop').close();
     switchPack(existing.id);
     return;
   }
+  openWorkshopCopy(item, result);
+}
+
+/** Steam 工作坊頁面網址（fileId 只接受數字，避免組出其他網址） */
+function workshopPageUrl(fileId) {
+  return /^\d+$/.test(fileId ?? '') ? `https://steamcommunity.com/sharedfiles/filedetails/?id=${fileId}` : null;
+}
+
+/** 等待確認的工作坊卡包複製 */
+let pendingWorkshopCopy = null;
+
+function openWorkshopCopy(item, result) {
+  pendingWorkshopCopy = { item, result };
+  const { pack } = result;
+  $('workshop-copy-summary').textContent =
+    `將工作坊卡包「${item.info.title || '未命名'}」（${pack.questions.length} 個題目、${pack.answers.length} 個答案）複製到我的卡包。`;
+  const link = $('workshop-copy-link');
+  const url = workshopPageUrl(item.fileId);
+  link.parentElement.hidden = !url;
+  link.href = url ?? '#';
+  $('dlg-workshop-copy').showModal();
+}
+
+function confirmWorkshopCopy() {
+  const pending = pendingWorkshopCopy;
+  pendingWorkshopCopy = null;
+  $('dlg-workshop-copy').close();
+  if (!pending) return;
+  const { item, result } = pending;
+  $('dlg-workshop').close();
   dropPristinePlaceholder();
   const detail = `「${item.info.title || '未命名'}」` + (item.fileId ? `（ID ${item.fileId}）` : '');
   addPack(state.library, result.pack, { origin: createOrigin(OriginType.WORKSHOP, detail, { ref: item.fileId }) });
@@ -2273,6 +2303,8 @@ function initDesktop() {
   $('btn-workshop').addEventListener('click', openWorkshop);
   $('settings-community-open').addEventListener('click', openWorkshop);
   $('workshop-list').addEventListener('click', onWorkshopClick);
+  $('workshop-copy-confirm').addEventListener('click', confirmWorkshopCopy);
+  $('dlg-workshop-copy').addEventListener('close', () => { pendingWorkshopCopy = null; });
   $('workshop-refresh').addEventListener('click', () => workshopLoad(() => desktop.findWorkshop()));
   $('workshop-choose').addEventListener('click', () => workshopLoad(() => desktop.chooseWorkshop()));
   $('settings-save').addEventListener('click', () => saveSettingsToDisk(false));

@@ -451,6 +451,21 @@
     </form>
   </dialog>
 
+  <!-- 複製工作坊卡包前的確認 -->
+  <dialog id="dlg-workshop-copy" aria-labelledby="dlg-workshop-copy-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-workshop-copy-title">複製工作坊卡包</h2>
+      <p id="workshop-copy-summary"></p>
+      <p class="hint copyright-notice">工作坊卡包的內容屬於原作者。複製後的卡包僅供個人使用；若要修改後重新發布或分享，請先取得原作者同意並註明出處，尊重原作者的著作權。</p>
+      <p class="hint"><a id="workshop-copy-link" href="#" target="_blank" rel="noopener">在 Steam 開啟卡包頁面</a></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="close">取消</button>
+        <button type="button" id="workshop-copy-confirm" class="primary">複製到我的卡包</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- 檢查更新（桌面版） -->
   <dialog id="dlg-update" aria-labelledby="dlg-update-title">
     <form method="dialog" class="dialog-body">

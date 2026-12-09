@@ -18,6 +18,10 @@ on:
 permissions:
   contents: read
 
+# 來自 fork 的 PR 只執行測試，不建置執行檔；推送、手動執行與本 repo 分支的 PR 才建置
+env:
+  TRUSTED: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+
 jobs:
   build:
     runs-on: windows-latest
@@ -36,6 +40,7 @@ jobs:
       - run: npm test
       # 版本號在建置時填入：推送 v* 標籤時為標籤的版本號，其他建置為開發版本 0.0.0-dev-<commit>
       - name: 決定版本號
+        if: env.TRUSTED == 'true'
         id: version
         shell: bash
         run: |
@@ -46,10 +51,12 @@ jobs:
           # PR 使用 PR 分支最新的 commit，而不是 GitHub 產生的合併 commit
           BUILD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       - run: npm run build:exe
+        if: env.TRUSTED == 'true'
         env:
           BOT_VERSION: ${{ steps.version.outputs.value }}
 
       - name: 測試執行檔
+        if: env.TRUSTED == 'true'
         shell: pwsh
         timeout-minutes: 5
         run: |
@@ -80,10 +87,12 @@ jobs:
           exit 0
 
       - name: 壓縮
+        if: env.TRUSTED == 'true'
         shell: pwsh
         run: Compress-Archive -Path dist/disasterpr-bot-windows-x64 -DestinationPath dist/disasterpr-bot-windows-x64.zip
 
       - uses: actions/upload-artifact@v4
+        if: env.TRUSTED == 'true'
         with:
           name: disasterpr-bot-windows-x64
           path: bot/dist/disasterpr-bot-windows-x64.zip

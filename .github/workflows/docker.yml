@@ -38,6 +38,8 @@ env:
 
 jobs:
   docker:
+    # 來自 fork 的 PR 不建置映像檔（機器人的測試在 pages.yml 的 bot-test 執行）
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

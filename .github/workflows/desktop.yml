@@ -24,5 +24,6 @@ jobs:
     uses: ./.github/workflows/desktop-platform.yml
     with:
       os: ${{ matrix.os }}
-    # 讓 macOS 建置可以讀取簽章與公證用的 secrets
+    # 簽章與公證用的 secrets 應設定在 macos-signing 環境中，只有 sign job 能讀取；
+    # 保留 inherit 是為了相容仍設定為 repository secrets 的情況
     secrets: inherit

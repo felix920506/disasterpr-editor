@@ -130,7 +130,7 @@ Windows 與 Linux 的位置是依 Unity 的 `persistentDataPath` 慣例推得，
 
 GitHub Release 上的 macOS 版已經過 Apple 的 Developer ID 簽章與公證，解壓縮後把 `DisasterPR Editor.app` 移到「應用程式」資料夾，點兩下開啟，在「這是從網際網路下載的 App」的提示中按「打開」即可。
 
-若下載的是沒有簽章的建置（例如在沒有設定 Apple 憑證的 fork 上建置），開啟時會顯示「「DisasterPR Editor」已損毀，無法打開」。App 並沒有損壞，請在「終端機」執行下面的指令移除隔離標記（quarantine）後再開啟：
+若下載的是沒有簽章的建置（例如從 Actions 頁面下載推送到 `main` 時自動建置的版本，或在沒有設定 Apple 憑證的 fork 上建置），開啟時會顯示「「DisasterPR Editor」已損毀，無法打開」。App 並沒有損壞，請在「終端機」執行下面的指令移除隔離標記（quarantine）後再開啟：
 
 ```sh
 xattr -dr com.apple.quarantine "/Applications/DisasterPR Editor.app"
@@ -253,7 +253,9 @@ npm run dist       # 建置目前平台的安裝檔到 dist/（也可用 dist:wi
 
 `.github/workflows/desktop.yml` 會在推送 `v*` 標籤或手動執行時，於 Windows、macOS、Linux 建置安裝檔並上傳為 Actions artifact；推送 `v*` 標籤時另外建立 GitHub Release 並附上安裝檔。Windows 與 Linux 版沒有簽章，Windows 可能出現 SmartScreen 警告。
 
-macOS 版在設定下列 repository secrets 時會以 Developer ID 簽章並送交 Apple 公證；沒有設定時建置未簽章版本（見[macOS：第一次開啟](#macos第一次開啟)），但推送 `v*` 標籤時缺少 secrets 會直接失敗。
+macOS 版在推送 `v*` 標籤或手動執行 workflow 時，會由獨立的 `sign` job 以 Developer ID 簽章並送交 Apple 公證，簽章後的版本上傳為 `desktop-macos-latest-signed` artifact；推送到 `main` 的自動建置不簽章（見[macOS：第一次開啟](#macos第一次開啟)）。推送 `v*` 標籤時簽章失敗或缺少 secrets，macOS 版不會發布。
+
+`sign` job 不安裝也不執行任何 npm 套件，只使用 Apple 的命令列工具（`scripts/sign-mac.sh`）：建置過程中執行的 npm 套件（包含安裝腳本與 electron-builder）拿不到簽章憑證。請把下列 secrets 設定在 **Settings → Environments → `macos-signing`** 的 **Environment secrets**（不要設定成 repository secrets，否則其他 job 也能讀取），並在 **Deployment branches and tags** 只允許 `v*` 標籤與需要手動簽章的分支（例如 `main`）。
 
 | Secret | 內容 |
 | --- | --- |

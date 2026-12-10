@@ -11,7 +11,9 @@ on:
 jobs:
   build:
     runs-on: ${{ inputs.os }}
-    # 建置過程（npm ci 等）只有讀取權限
+    # 建置過程（npm ci 等）只有讀取權限，也拿不到任何 secrets：
+    # npm 套件的安裝腳本與 electron-builder 都在這個 job 執行，
+    # 因此 macOS 的簽章與公證改由下方的 sign job 進行
     permissions:
       contents: read
     steps:
@@ -34,53 +36,12 @@ jobs:
         env:
           # PR 使用 PR 分支最新的 commit，而不是 GitHub 產生的合併 commit
           BUILD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-      # macOS：有設定 Apple 憑證的 secrets 時以 Developer ID 簽章並公證，使用者下載後可以直接開啟；
-      # 沒有 secrets（例如在 fork 上執行）時建置未簽章版本。推送 v* 標籤時一定要簽章，缺少 secrets 就失敗。
-      # 只在 macOS 設定 CSC_LINK，避免 Windows 拿 Apple 的憑證去簽 exe。
-      - name: 設定 macOS 簽章與公證
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          if [ -n "$MAC_CERT_P12_BASE64" ] && [ -n "$APPLE_API_KEY_P8" ]; then
-            key="$RUNNER_TEMP/AuthKey.p8"
-            printf '%s' "$APPLE_API_KEY_P8" > "$key"
-            {
-              echo "CSC_LINK=$MAC_CERT_P12_BASE64"
-              echo "CSC_KEY_PASSWORD=$MAC_CERT_PASSWORD"
-              echo "APPLE_API_KEY=$key"
-              echo "APPLE_API_KEY_ID=$APPLE_API_KEY_ID"
-              echo "APPLE_API_ISSUER=$APPLE_API_ISSUER"
-            } >> "$GITHUB_ENV"
-            echo "SIGNED=true" >> "$GITHUB_ENV"
-            echo "將以 Developer ID 簽章並公證"
-          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "::error::發布版本需要簽章，但沒有設定 MAC_CERT_P12_BASE64／APPLE_API_KEY_P8 等 secrets"
-            exit 1
-          else
-            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
-            echo "::warning::沒有 Apple 憑證的 secrets，建置未簽章版本"
-          fi
-        env:
-          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
-          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-      - name: 建置安裝檔
+      - name: 建置安裝檔（未簽章）
         # PowerShell 會把 -c.extraMetadata 從句點處拆開，因此一律用 bash
         shell: bash
-        run: |
-          # Windows 與 Linux 不簽章
-          if [ "$RUNNER_OS" != macOS ]; then export CSC_IDENTITY_AUTO_DISCOVERY=false; fi
-          npx electron-builder --publish never -c.extraMetadata.version=${{ steps.version.outputs.value }}
-      - name: 檢查 macOS 簽章與公證
-        if: runner.os == 'macOS' && env.SIGNED == 'true'
-        shell: bash
-        run: |
-          app=$(ls -d dist/mac*/*.app | head -1)
-          codesign --verify --deep --strict --verbose=2 "$app"
-          xcrun stapler validate "$app"
-          spctl --assess --type execute --verbose=4 "$app"
+        run: npx electron-builder --publish never -c.extraMetadata.version=${{ steps.version.outputs.value }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ inputs.os }}
@@ -90,16 +51,98 @@ jobs:
             dist/*.AppImage
           if-no-files-found: error
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
+  # macOS：推送 v* 標籤或手動執行 workflow 時，以 Developer ID 簽章並送交 Apple 公證，
+  # 使用者下載後可以直接開啟。推送到 main 的自動建置不簽章。
+  #
+  # 這個 job 不安裝也不執行任何 npm 套件，只使用 Apple 的命令列工具（見 scripts/sign-mac.sh），
+  # 因此即使某個 npm 套件遭到入侵，也無法取得簽章憑證與 API 金鑰。
+  # secrets 放在 macos-signing 環境中，只有這個 job 能讀取（設定方式見 README）。
+  sign:
+    if: startsWith(inputs.os, 'macos') && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
     needs: build
+    runs-on: ${{ inputs.os }}
+    environment: macos-signing
+    permissions:
+      contents: read
+    steps:
+      # 只取得 scripts/sign-mac.sh 與 build/entitlements.mac.plist，不執行 repo 中的其他程式
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-${{ inputs.os }}
+          path: unsigned
+      - name: 匯入簽章憑證
+        shell: bash
+        run: |
+          if [ -z "$MAC_CERT_P12_BASE64" ] || [ -z "$MAC_CERT_PASSWORD" ] || [ -z "$APPLE_API_KEY_P8" ]; then
+            echo "::error::需要在 macos-signing 環境（或 repository）設定 MAC_CERT_P12_BASE64、MAC_CERT_PASSWORD、APPLE_API_KEY_P8 等 secrets；未簽章的版本仍可從 desktop-${{ inputs.os }} artifact 下載"
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "$MAC_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ { print $2; exit }')
+          if [ -z "$identity" ]; then
+            echo "::error::憑證中找不到有效的 Developer ID Application 身分"
+            security find-identity -v -p codesigning "$keychain"
+            exit 1
+          fi
+          printf '%s' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          echo "KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+        env:
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+      - name: 簽章並公證
+        shell: bash
+        run: |
+          shopt -s nullglob
+          zips=(unsigned/*.zip)
+          if [ ${#zips[@]} -ne 1 ]; then
+            echo "::error::應該只有一個 macOS zip，找到 ${#zips[@]} 個"
+            exit 1
+          fi
+          scripts/sign-mac.sh "${zips[0]}" signed
+        env:
+          NOTARIZE: 'true'
+          APPLE_API_KEY: ${{ runner.temp }}/AuthKey.p8
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      - name: 清除憑證
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${KEYCHAIN:-}" ]; then security delete-keychain "$KEYCHAIN" || true; fi
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/cert.p12"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ inputs.os }}-signed
+          path: signed/*.zip
+          if-no-files-found: error
+
+  release:
+    # sign 只在 macOS 執行；其他平台的 sign 會略過，macOS 則一定要簽章成功才發布
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success'
+      && (needs.sign.result == 'success' || (needs.sign.result == 'skipped' && !startsWith(inputs.os, 'macos')))
+    needs: [build, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: desktop-${{ inputs.os }}
+          name: desktop-${{ inputs.os }}${{ startsWith(inputs.os, 'macos') && '-signed' || '' }}
           path: artifacts
       # 其他平台與 Discord 機器人的 workflow 也會在同一個標籤建立 Release，誰先執行都可以
       - name: 上傳到 GitHub Release

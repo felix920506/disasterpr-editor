@@ -21,6 +21,7 @@
     </div>
     <nav class="actions">
       <button type="button" id="btn-settings">遊戲設定檔</button>
+      <button type="button" id="btn-workshop" hidden>工作坊卡包</button>
       <button type="button" id="btn-import">匯入卡包</button>
       <button type="button" id="btn-export-multi">匯出多個卡包</button>
       <button type="button" id="btn-export" class="primary">匯出此卡包</button>
@@ -80,6 +81,7 @@
         <div><dt>建立時間</dt><dd id="pack-created">—</dd></div>
         <div><dt>題目</dt><dd id="stat-questions">0</dd></div>
         <div><dt>答案</dt><dd id="stat-answers">0</dd></div>
+        <div class="meta-origin"><dt>來源</dt><dd><button type="button" id="pack-origin" class="origin-button">未記錄</button></dd></div>
       </dl>
       <div class="pack-actions">
         <button type="button" id="btn-pick">從其他卡包匯入</button>
@@ -344,6 +346,28 @@
     </form>
   </dialog>
 
+  <!-- 卡包來源 -->
+  <dialog id="dlg-origin" aria-labelledby="dlg-origin-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-origin-title">卡包來源</h2>
+      <p class="hint">記錄這個卡包最早是從哪裡來的。建立卡包時會自動記錄，之後編輯卡包內容不會改變；需要時可以在這裡手動修改。</p>
+      <div class="field">
+        <label for="origin-type">類型</label>
+        <select id="origin-type"></select>
+      </div>
+      <div class="field">
+        <label for="origin-detail">說明</label>
+        <input id="origin-detail" type="text" autocomplete="off" placeholder="例如：檔案名稱、原作者、網址">
+      </div>
+      <p class="hint" id="origin-info" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="close">取消</button>
+        <button type="button" id="origin-confirm" class="primary">儲存</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- 遊戲設定檔 -->
   <dialog id="dlg-settings" class="wide" aria-labelledby="dlg-settings-title">
     <form method="dialog" class="dialog-body">
@@ -381,6 +405,10 @@
         </p>
         <ol class="slot-list" id="slot-list"></ol>
         <div class="settings-warn" id="settings-warn" role="alert" hidden></div>
+        <p class="hint community-summary" id="settings-community" hidden>
+          <span id="settings-community-text"></span>
+          <button type="button" id="settings-community-open" hidden>查看工作坊卡包</button>
+        </p>
         <fieldset class="style-choice">
           <legend>輸出格式</legend>
           <label><input type="radio" name="settings-style" value="escaped"> 新版（<code>\uXXXX</code>）</label>
@@ -398,6 +426,42 @@
           <button type="button" id="settings-save-as" hidden>另存新檔…</button>
           <button type="button" id="settings-save" class="primary" hidden>儲存設定檔</button>
         </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Steam 工作坊卡包（桌面版，只讀） -->
+  <dialog id="dlg-workshop" class="wide" aria-labelledby="dlg-workshop-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-workshop-title">Steam 工作坊卡包</h2>
+      <p class="hint">這裡列出你在 Steam 工作坊訂閱的卡包。這些檔案由 Steam 管理，編輯器只會讀取、不會修改；想要修改時，請按「複製到我的卡包」建立一份自己的卡包。</p>
+      <p class="hint" id="workshop-status"></p>
+      <p class="field-error" id="workshop-error" role="alert" hidden></p>
+      <ul class="workshop-list" id="workshop-list"></ul>
+      <details class="workshop-dirs" id="workshop-dirs" hidden>
+        <summary>讀取的資料夾</summary>
+        <ul id="workshop-dir-list"></ul>
+      </details>
+      <div class="dialog-actions">
+        <button type="button" id="workshop-refresh">重新搜尋</button>
+        <button type="button" id="workshop-choose">自行選擇資料夾…</button>
+        <span class="spacer"></span>
+        <button value="close" class="primary">關閉</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 複製工作坊卡包前的確認 -->
+  <dialog id="dlg-workshop-copy" aria-labelledby="dlg-workshop-copy-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-workshop-copy-title">複製工作坊卡包</h2>
+      <p id="workshop-copy-summary"></p>
+      <p class="hint copyright-notice">工作坊卡包的內容屬於原作者。複製後的卡包僅供個人使用；若要修改後重新發布或分享，請先取得原作者同意並註明出處，尊重原作者的著作權。</p>
+      <p class="hint"><a id="workshop-copy-link" href="#" target="_blank" rel="noopener">在 Steam 開啟卡包頁面</a></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="close">取消</button>
+        <button type="button" id="workshop-copy-confirm" class="primary">複製到我的卡包</button>
       </div>
     </form>
   </dialog>

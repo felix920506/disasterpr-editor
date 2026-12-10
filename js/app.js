@@ -41,6 +41,13 @@ import {
   touchEntry,
   loadLibrary,
   saveLibrary,
+  OriginType,
+  ORIGIN_LABELS,
+  ORIGIN_DETAIL_MAX,
+  createOrigin,
+  normalizeOrigin,
+  setOrigin,
+  describeOrigin,
 } from './library.js';
 import {
   looksLikeSettings,
@@ -51,7 +58,11 @@ import {
   isEmptyPage,
   assignPacksToSlots,
   AssignMode,
+  communityStatus,
+  pageContentKey,
+  packToPage,
 } from './settings.js';
+import { workshopInfo, workshopToPack } from './workshop.js';
 
 const STORAGE_LEGACY_DRAFT = 'disasterpr-editor:draft';
 const STORAGE_STYLE = 'disasterpr-editor:output-style';
@@ -87,7 +98,7 @@ const state = {
 function ensureActiveEntry() {
   const lib = state.library;
   let entry = getActiveEntry(lib);
-  if (!entry) entry = addPack(lib, createPack());
+  if (!entry) entry = addPack(lib, createPack(), { origin: createOrigin(OriginType.NEW) });
   lib.activeId = entry.id;
   return entry;
 }
@@ -183,7 +194,7 @@ function loadFromStorage() {
     try {
       const { pack } = fromJSON(JSON.parse(legacy));
       if (packHasContent(pack)) {
-        addPack(state.library, pack);
+        addPack(state.library, pack, { origin: createOrigin(OriginType.OTHER, '舊版編輯器暫存的卡包') });
         messages.push('已將舊版編輯器暫存的卡包移到卡包列表');
       }
     } catch { /* 舊草稿損毀，略過 */ }
@@ -329,6 +340,44 @@ function renderMeta() {
   $('pack-label').value = pack.label;
   $('pack-mode').textContent = pack.mode;
   $('pack-created').textContent = formatDate(pack.createdAt);
+  const origin = describeOrigin(state.entry.origin);
+  $('pack-origin').textContent = origin;
+  $('pack-origin').title = `${origin}\n按一下修改來源`;
+}
+
+/* ------------------------------------------------------------------ */
+/* 卡包來源                                                            */
+/* ------------------------------------------------------------------ */
+
+function openOrigin() {
+  const origin = normalizeOrigin(state.entry.origin);
+  const select = $('origin-type');
+  select.replaceChildren(...Object.entries(ORIGIN_LABELS).map(([value, label]) => el('option', { value, textContent: label })));
+  select.value = origin.type;
+  $('origin-detail').value = origin.detail;
+  $('origin-detail').maxLength = ORIGIN_DETAIL_MAX;
+  const info = [];
+  if (origin.at) info.push(`記錄於 ${formatTime(origin.at)}`);
+  if (origin.edited) info.push('曾手動修改');
+  if (origin.ref && origin.type === OriginType.WORKSHOP) info.push(`連結到工作坊物品 ${origin.ref}（改變類型後會解除連結）`);
+  $('origin-info').textContent = info.join('・');
+  $('origin-info').hidden = !info.length;
+  $('dlg-origin').showModal();
+  $('origin-detail').focus();
+}
+
+function confirmOrigin() {
+  const type = $('origin-type').value;
+  const detail = $('origin-detail').value.trim();
+  const prev = normalizeOrigin(state.entry.origin);
+  if (type !== prev.type || detail !== prev.detail) {
+    setOrigin(state.entry, { type, detail });
+    touchEntry(state.entry);
+    scheduleSave();
+    renderMeta();
+    toast('已修改卡包來源');
+  }
+  $('dlg-origin').close();
 }
 
 function renderStats() {
@@ -413,7 +462,7 @@ function switchPack(id) {
 }
 
 function newPack() {
-  addPack(state.library, createPack());
+  addPack(state.library, createPack(), { origin: createOrigin(OriginType.NEW) });
   resetFilters();
   renderAll();
   scheduleSave();
@@ -740,7 +789,11 @@ const STYLE_NAMES = {
   [InputStyle.ASCII]: '僅含 ASCII 字元，新舊版本相同',
 };
 
+/** 匯入對話框文字框內容的來源檔案名稱（由檔案讀入時記錄，使用者修改內容後清除） */
+let importSourceName = null;
+
 function openImport() {
+  importSourceName = null;
   $('import-text').value = '';
   showError($('import-error'), null);
   $('dlg-import').showModal();
@@ -751,6 +804,7 @@ async function pasteFromClipboard() {
   try {
     const text = await navigator.clipboard.readText();
     $('import-text').value = text;
+    importSourceName = null;
     showError($('import-error'), null);
   } catch {
     showError($('import-error'), '無法讀取剪貼簿，請點選文字框後手動貼上（Ctrl+V 或 ⌘V）。');
@@ -767,6 +821,7 @@ async function readFileToTextarea(file) {
   }
   try {
     $('import-text').value = await file.text();
+    importSourceName = file.name;
     showError($('import-error'), null);
   } catch {
     showError($('import-error'), '無法讀取檔案');
@@ -781,10 +836,16 @@ function dropPristinePlaceholder() {
   }
 }
 
-/** 匯入的卡包會新增為新的卡包，不會覆蓋現有卡包 */
-function addImported(result) {
+/**
+ * 匯入的卡包會新增為新的卡包，不會覆蓋現有卡包
+ * @param {string} source 來源說明（檔案名稱或「貼上的內容」）
+ */
+function addImported(result, source) {
   dropPristinePlaceholder();
-  addPack(state.library, result.pack, { importedStyle: result.inputStyle });
+  addPack(state.library, result.pack, {
+    importedStyle: result.inputStyle,
+    origin: createOrigin(OriginType.IMPORT, source),
+  });
   return `「${packDisplayName(result.pack)}」：${result.pack.questions.length} 個題目、${result.pack.answers.length} 個答案，格式為${STYLE_NAMES[result.inputStyle]}`;
 }
 
@@ -818,7 +879,7 @@ function confirmImport() {
     showError($('import-error'), err instanceof CardPackError ? err.message : `匯入失敗：${err.message}`);
     return;
   }
-  const summary = addImported(result);
+  const summary = addImported(result, importSourceName ?? '貼上的內容');
   $('dlg-import').close();
   finishImport([`已匯入${summary}。`, ...result.notices]);
 }
@@ -839,7 +900,7 @@ async function importFiles(files) {
         continue;
       }
       const result = parsePack(text);
-      ok.push(addImported(result));
+      ok.push(addImported(result, file.name));
       extra.push(...result.notices.map((n) => `${file.name}：${n}`));
     } catch (err) {
       failed.push(`${file.name}：${err instanceof CardPackError ? err.message : err.message}`);
@@ -1302,7 +1363,7 @@ function loadSettingsText(text, fileName, { open = true, errorNode = null, fileP
   if (state.settings && !confirm(confirmMessage ?? '已經有開啟中的設定檔，要改為開啟新的設定檔嗎？\n（卡包列表中的卡包會保留）')) return false;
 
   dropPristinePlaceholder();
-  const { slots, added, reused } = linkSettingsToLibrary(state.library, doc);
+  const { slots, added, reused } = linkSettingsToLibrary(state.library, doc, { fileName });
   if (!getActiveEntry(state.library) || !getEntry(state.library, state.library.activeId)) {
     state.library.activeId = slots.find((x) => x.entryId)?.entryId ?? null;
   }
@@ -1409,9 +1470,27 @@ function renderSettings() {
   }));
 
   const warn = $('settings-warn');
-  const enabledCount = resolved.selected.length;
+  const enabledCount = resolved.selected.length + (doc.community?.all.length ?? 0);
   warn.hidden = enabledCount > 0;
   warn.textContent = enabledCount ? '' : '目前沒有任何啟用的文字卡包欄位。';
+  renderCommunitySummary(doc);
+}
+
+/** 設定檔中啟用的工作坊卡包（目前只顯示，不能在這裡切換） */
+function renderCommunitySummary(doc) {
+  const ids = doc.community?.all ?? [];
+  $('settings-community').hidden = !ids.length && !desktop;
+  $('settings-community-open').hidden = !desktop;
+  if (!ids.length) {
+    $('settings-community-text').textContent = '這個設定檔沒有啟用任何 Steam 工作坊卡包。';
+    return;
+  }
+  const names = ids.map((id) => {
+    const item = workshop?.items.find((x) => x.fileId === id);
+    return item?.info.title ? `「${item.info.title}」` : `ID ${id}`;
+  });
+  $('settings-community-text').textContent =
+    `已啟用 ${ids.length} 個 Steam 工作坊卡包：${names.join('、')}。工作坊卡包只能讀取，儲存或下載設定檔時啟用狀態會原樣保留。`;
 }
 
 function onSlotChange(e) {
@@ -1839,6 +1918,200 @@ async function desktopReload() {
   if (ok) toast('已重新讀取設定檔');
 }
 
+/* ------------------------------------------------------------------ */
+/* 桌面版：Steam 工作坊卡包（只讀）                                    */
+/* ------------------------------------------------------------------ */
+
+/** 讀取到的工作坊卡包：{ consent, dirs: [{ label, path }], items: [{ fileId, dir, mtimeMs, data, error, info }] } */
+let workshop = null;
+
+function setWorkshop(result) {
+  workshop = {
+    consent: Boolean(result.consent),
+    dirs: result.dirs ?? [],
+    items: (result.items ?? [])
+      .map((item) => ({ ...item, info: workshopInfo(item.data, item.fileId) }))
+      .sort((a, b) => (a.info.title || a.fileId).localeCompare(b.info.title || b.fileId, 'zh-Hant')),
+  };
+}
+
+async function workshopLoad(request) {
+  const errorNode = $('workshop-error');
+  showError(errorNode, null);
+  $('workshop-status').textContent = '搜尋中…';
+  for (const id of ['workshop-refresh', 'workshop-choose']) $(id).disabled = true;
+  try {
+    const result = await request();
+    if (result) setWorkshop(result);
+  } catch (err) {
+    showError(errorNode, `讀取工作坊卡包時發生錯誤：${cleanIpcError(err)}`);
+  } finally {
+    for (const id of ['workshop-refresh', 'workshop-choose']) $(id).disabled = false;
+  }
+  renderDesktopSettings();
+  renderWorkshop();
+  if ($('dlg-settings').open && state.settings) renderSettings();
+}
+
+function openWorkshop() {
+  if ($('dlg-settings').open) $('dlg-settings').close();
+  renderWorkshop();
+  if (!$('dlg-workshop').open) $('dlg-workshop').showModal();
+  if (!workshop) workshopLoad(() => desktop.findWorkshop());
+}
+
+/** 我的卡包中從這個工作坊卡包複製來的卡包（依來源記錄），或內容相同（名稱、題目、答案皆相同）的卡包 */
+function findWorkshopCopy(item, pack) {
+  const byOrigin = state.library.entries.find((e) => e.origin?.type === OriginType.WORKSHOP && e.origin.ref === item.fileId);
+  if (byOrigin) return byOrigin;
+  const key = pageContentKey(packToPage(pack));
+  return state.library.entries.find((e) => pageContentKey(packToPage(e.pack)) === key) ?? null;
+}
+
+function workshopStatusText() {
+  const { items, dirs, consent } = workshop;
+  if (!dirs.length) {
+    return consent
+      ? '找不到 Steam 工作坊資料夾。請確認已在 Steam 訂閱卡包並啟動過遊戲，或按「自行選擇資料夾…」手動指定（位於 Steam 遊戲庫的 steamapps/workshop/content/2976890）。'
+      : '你沒有允許讀取，因此沒有搜尋任何資料夾。也可以按「自行選擇資料夾…」手動指定工作坊資料夾。';
+  }
+  if (!items.length) return '找到工作坊資料夾，但其中沒有卡包。';
+  let text = `共 ${items.length} 個工作坊卡包。`;
+  if (state.settings) {
+    const enabled = items.filter((x) => communityStatus(state.settings.doc, x.fileId)?.enabled).length;
+    text += `其中 ${enabled} 個在目前開啟的設定檔「${state.settings.fileName}」中啟用。`;
+    const missing = state.settings.doc.community.all.filter((id) => !items.some((x) => x.fileId === id));
+    if (missing.length) text += `設定檔中另有 ${missing.length} 個啟用的卡包沒有在電腦中找到（ID ${missing.join('、')}），可能已取消訂閱或尚未下載。`;
+  } else {
+    text += '開啟遊戲設定檔後可以看到哪些卡包已在遊戲中啟用。';
+  }
+  return text;
+}
+
+function workshopItemNode(item) {
+  const { info } = item;
+  const title = el('p', { class: 'workshop-title' }, info.title || '（未命名）');
+  const status = state.settings ? communityStatus(state.settings.doc, item.fileId) : null;
+  if (status) {
+    title.append(el('span', { class: `tag${status.enabled ? ' on' : ''}`, textContent: status.enabled ? '已啟用' : '未啟用' }));
+  }
+
+  let converted = null;
+  let convertError = item.error ?? null;
+  if (!convertError) {
+    try {
+      converted = workshopToPack(item.data);
+    } catch (err) {
+      convertError = err.message;
+    }
+  }
+
+  const parts = [`${info.questions} 題・${info.answers} 答`];
+  if (info.imageQuestions || info.imageAnswers) parts.push(`圖片 ${info.imageQuestions} 題・${info.imageAnswers} 答（無法編輯）`);
+  if (item.fileId) parts.push(`ID ${item.fileId}`);
+  if (item.mtimeMs) parts.push(`更新於 ${formatTime(item.mtimeMs)}`);
+  const meta = el('p', { class: 'workshop-meta' }, parts.join('・'));
+  if (info.tags.length) meta.append(el('br'), `標籤：${info.tags.join('、')}`);
+  if (convertError) meta.append(el('br'), el('span', { class: 'err', textContent: `無法讀取：${convertError}` }));
+
+  const copy = converted ? findWorkshopCopy(item, converted.pack) : null;
+  const actions = el('div', { class: 'workshop-actions' },
+    el('button', {
+      type: 'button',
+      class: copy ? '' : 'primary',
+      textContent: copy ? '開啟已複製的卡包' : '複製到我的卡包',
+      disabled: !converted,
+      dataset: { workshopCopy: item.fileId },
+    }),
+    el('button', { type: 'button', textContent: '在資料夾中顯示', disabled: !item.fileId, dataset: { workshopReveal: item.fileId } }),
+  );
+
+  const li = el('li', { class: 'workshop-item' }, title, meta, actions);
+  if (info.description) li.append(el('details', {}, el('summary', {}, '說明'), el('p', { textContent: info.description })));
+  return li;
+}
+
+function renderWorkshop() {
+  const list = $('workshop-list');
+  if (!workshop) {
+    list.replaceChildren();
+    $('workshop-dirs').hidden = true;
+    $('workshop-status').textContent = '';
+    return;
+  }
+  $('workshop-status').textContent = workshopStatusText();
+  list.replaceChildren(...workshop.items.map(workshopItemNode));
+  $('workshop-dirs').hidden = !workshop.dirs.length;
+  $('workshop-dir-list').replaceChildren(...workshop.dirs.map((d) =>
+    el('li', {}, `${d.label}：`, el('code', {}, d.path))));
+}
+
+function onWorkshopClick(e) {
+  const copyBtn = e.target.closest('[data-workshop-copy]');
+  const revealBtn = e.target.closest('[data-workshop-reveal]');
+  if (revealBtn) {
+    desktop.revealWorkshop(revealBtn.dataset.workshopReveal);
+    return;
+  }
+  if (!copyBtn || !workshop) return;
+  const item = workshop.items.find((x) => x.fileId === copyBtn.dataset.workshopCopy);
+  if (!item) return;
+  let result;
+  try {
+    result = workshopToPack(item.data);
+  } catch (err) {
+    toast(`無法複製：${err.message}`);
+    return;
+  }
+  const existing = findWorkshopCopy(item, result.pack);
+  if (existing) {
+    $('dlg-workshop').close();
+    switchPack(existing.id);
+    return;
+  }
+  openWorkshopCopy(item, result);
+}
+
+/** Steam 工作坊頁面網址（fileId 只接受數字，避免組出其他網址） */
+function workshopPageUrl(fileId) {
+  return /^\d+$/.test(fileId ?? '') ? `https://steamcommunity.com/sharedfiles/filedetails/?id=${fileId}` : null;
+}
+
+/** 等待確認的工作坊卡包複製 */
+let pendingWorkshopCopy = null;
+
+function openWorkshopCopy(item, result) {
+  pendingWorkshopCopy = { item, result };
+  const { pack } = result;
+  $('workshop-copy-summary').textContent =
+    `將工作坊卡包「${item.info.title || '未命名'}」（${pack.questions.length} 個題目、${pack.answers.length} 個答案）複製到我的卡包。`;
+  const link = $('workshop-copy-link');
+  const url = workshopPageUrl(item.fileId);
+  link.parentElement.hidden = !url;
+  link.href = url ?? '#';
+  $('dlg-workshop-copy').showModal();
+}
+
+function confirmWorkshopCopy() {
+  const pending = pendingWorkshopCopy;
+  pendingWorkshopCopy = null;
+  $('dlg-workshop-copy').close();
+  if (!pending) return;
+  const { item, result } = pending;
+  $('dlg-workshop').close();
+  dropPristinePlaceholder();
+  const detail = `「${item.info.title || '未命名'}」` + (item.fileId ? `（ID ${item.fileId}）` : '');
+  addPack(state.library, result.pack, { origin: createOrigin(OriginType.WORKSHOP, detail, { ref: item.fileId }) });
+  resetFilters();
+  renderAll();
+  saveNow();
+  const lines = [`已將工作坊卡包「${packDisplayName(result.pack)}」複製到我的卡包：${result.pack.questions.length} 個題目、${result.pack.answers.length} 個答案。修改這份副本不會影響工作坊中的原卡包。`];
+  if (result.pack.imageAnswers.length || result.pack.imageQuestions.length) {
+    lines.push('此卡包含有圖片內容，目前無法編輯，匯出時會原樣保留。');
+  }
+  notice(lines);
+}
+
 /**
  * 桌面版：把設定檔內容寫回原檔案（saveAs 為 true 或沒有來源路徑時另存新檔）。
  * 主程序會以系統對話框確認、偵測檔案是否被遊戲改過，並在覆寫前備份原檔。
@@ -2021,10 +2294,19 @@ function initDesktop() {
   $('desktop-choose').addEventListener('click', () => desktopLoad(() => desktop.chooseSettings()));
   $('desktop-revoke').addEventListener('click', async () => {
     await desktop.revokeConsent();
+    workshop = null;
     toast('已取消記住的同意，下次搜尋時會再次詢問');
     renderDesktopSettings();
   });
   $('settings-reload').addEventListener('click', desktopReload);
+  $('btn-workshop').hidden = false;
+  $('btn-workshop').addEventListener('click', openWorkshop);
+  $('settings-community-open').addEventListener('click', openWorkshop);
+  $('workshop-list').addEventListener('click', onWorkshopClick);
+  $('workshop-copy-confirm').addEventListener('click', confirmWorkshopCopy);
+  $('dlg-workshop-copy').addEventListener('close', () => { pendingWorkshopCopy = null; });
+  $('workshop-refresh').addEventListener('click', () => workshopLoad(() => desktop.findWorkshop()));
+  $('workshop-choose').addEventListener('click', () => workshopLoad(() => desktop.chooseWorkshop()));
   $('settings-save').addEventListener('click', () => saveSettingsToDisk(false));
   $('settings-save-as').addEventListener('click', () => saveSettingsToDisk(true));
   $('settings-reveal').addEventListener('click', () => {
@@ -2044,6 +2326,8 @@ function init() {
   $('btn-new').addEventListener('click', newPack);
   $('btn-duplicate').addEventListener('click', duplicateCurrentPack);
   $('btn-delete').addEventListener('click', deleteCurrentPack);
+  $('pack-origin').addEventListener('click', openOrigin);
+  $('origin-confirm').addEventListener('click', confirmOrigin);
 
   $('btn-merge').addEventListener('click', openMerge);
   $('merge-list').addEventListener('change', updateMergePreview);
@@ -2126,7 +2410,10 @@ function init() {
     e.target.value = '';
   });
   $('import-confirm').addEventListener('click', confirmImport);
-  $('import-text').addEventListener('input', () => showError($('import-error'), null));
+  $('import-text').addEventListener('input', () => {
+    importSourceName = null;
+    showError($('import-error'), null);
+  });
 
   for (const radio of document.querySelectorAll('input[name="export-style"]')) {
     radio.addEventListener('change', () => {

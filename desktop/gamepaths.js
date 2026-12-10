@@ -22,7 +22,7 @@ const LOCAL_LOW = ['AppData', 'LocalLow', COMPANY, PRODUCT, SETTINGS_FILE];
 /** 萬用字元，代表「這一層的任何資料夾」 */
 export const ANY = Symbol('any');
 
-const defaultFs = {
+export const defaultFs = {
   readdir: (dir) => fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() || d.isSymbolicLink()).map((d) => d.name),
   stat: (file) => {
     try {

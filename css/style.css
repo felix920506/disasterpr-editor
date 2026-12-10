@@ -257,6 +257,14 @@ button.danger:hover { background: var(--error-soft); border-color: var(--error);
 .meta div { min-width: 64px; }
 .meta dt { font-size: 0.8rem; color: var(--text-muted); }
 .meta dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.meta-origin { min-width: 0; max-width: 100%; }
+.origin-button {
+  display: block; max-width: 18em; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none;
+  color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-decoration: underline dotted; text-underline-offset: 3px;
+}
+.origin-button:hover { color: var(--accent); }
 
 /* ---------- 驗證摘要 ---------- */
 
@@ -488,6 +496,30 @@ select {
 .settings-warn { padding: 8px 12px; border-radius: 8px; background: var(--warning-soft); color: var(--warning); font-size: 0.9rem; }
 .settings-warn ul { margin: 0; padding-left: 1.2em; }
 .pack-sub .tag { margin-left: 0; background: var(--primary); color: var(--primary-text); }
+
+/* 桌面版：Steam 工作坊卡包 */
+.community-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.workshop-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; max-height: 55vh; overflow: auto; }
+.workshop-list:empty { display: none; }
+.workshop-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 10px 12px; border-top: 1px solid var(--border); }
+.workshop-item:first-child { border-top: 0; }
+.workshop-title { margin: 0; font-weight: 600; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.workshop-title .tag { margin-left: 0; }
+.workshop-title .tag.on { background: var(--primary); color: var(--primary-text); }
+.workshop-meta { margin: 0; font-size: 0.85rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.workshop-meta .err { color: var(--error); }
+.workshop-actions { grid-row: 1 / 3; grid-column: 2; display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.workshop-item details { grid-column: 1 / 3; font-size: 0.85rem; }
+.workshop-item details p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.copyright-notice { border-left: 3px solid var(--border); padding-left: 10px; }
+.workshop-dirs { font-size: 0.85rem; color: var(--text-muted); }
+.workshop-dirs ul { margin: 6px 0 0; padding-left: 1.2em; }
+.workshop-dirs code { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .workshop-item { grid-template-columns: minmax(0, 1fr); }
+  .workshop-actions { grid-row: auto; grid-column: 1; flex-direction: row; flex-wrap: wrap; }
+  .workshop-item details { grid-column: 1; }
+}
 @media (max-width: 640px) {
   .slot { grid-template-columns: minmax(0, 1fr) auto auto; }
   .slot-no { grid-column: 1 / 4; }

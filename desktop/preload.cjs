@@ -1,5 +1,5 @@
 /**
- * 桌面版預載腳本：只暴露少數讀取、儲存設定檔與檢查更新用的函式給網頁介面。
+ * 桌面版預載腳本：只暴露少數讀取、儲存設定檔、讀取工作坊卡包與檢查更新用的函式給網頁介面。
  * 網頁版沒有 window.desktop，介面會自動隱藏桌面版專用功能。
  */
 const { contextBridge, ipcRenderer } = require('electron');
@@ -23,7 +23,16 @@ contextBridge.exposeInMainWorld('desktop', {
   saveSettings: (file, text, expectedMtimeMs) => ipcRenderer.invoke('desktop:save', file, text, expectedMtimeMs),
   /** 以系統對話框另存設定檔 @returns {Promise<{ saved: false } | { saved: true, path, name, mtimeMs, backupPath }>} */
   saveSettingsAs: (text, defaultPath) => ipcRenderer.invoke('desktop:save-as', text, defaultPath),
-  /** 取消「記住同意」 */
+  /**
+   * 詢問同意後搜尋並讀取 Steam 工作坊卡包（只讀取）
+   * @returns {Promise<{ consent: boolean, dirs: { label, path }[], items: { fileId, dir, mtimeMs, data?, error? }[] }>}
+   */
+  findWorkshop: () => ipcRenderer.invoke('desktop:workshop'),
+  /** 以系統對話框選擇工作坊資料夾 @returns {Promise<同 findWorkshop | null>} */
+  chooseWorkshop: () => ipcRenderer.invoke('desktop:workshop-choose'),
+  /** 在檔案管理員中顯示工作坊卡包 */
+  revealWorkshop: (fileId) => ipcRenderer.invoke('desktop:workshop-reveal', fileId),
+  /** 取消「記住同意」（也會忘記自行選擇的工作坊資料夾） */
   revokeConsent: () => ipcRenderer.invoke('desktop:revoke'),
   /**
    * 從 GitHub 檢查是否有新版本

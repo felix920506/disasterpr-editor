@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as lib from '../js/library.js';
+
+const {
+  createLibrary, addPack, duplicateEntry, mergeEntries, getEntry, parseLibrary, serializeLibrary,
+  createOrigin, normalizeOrigin, setOrigin, describeOrigin, OriginType,
+} = lib;
 import { createPack, CardPackError } from '../js/cardpack.js';
 
 function memoryStorage() {
@@ -116,4 +121,46 @@ test('合併卡包項目', () => {
   assert.equal(r2.entry.importedStyle, null);
   assert.equal(l.activeId, r2.entry.id);
   assert.throws(() => lib.mergeEntries(l, [b.id]), /兩個/);
+});
+
+test('來源記錄：建立、複製、合併與序列化', () => {
+  const lib = createLibrary();
+  const a = addPack(lib, createPack({ label: 'A' }), { origin: createOrigin(OriginType.IMPORT, 'a.json') });
+  const b = addPack(lib, createPack({ label: 'B' }), { origin: createOrigin(OriginType.WORKSHOP, '「B」', { ref: '123' }) });
+  const plain = addPack(lib, createPack({ label: 'C' }));
+  assert.equal(plain.origin.type, OriginType.UNKNOWN);
+  assert.equal(describeOrigin(a.origin), '手動匯入：a.json');
+
+  const dup = duplicateEntry(lib, a.id);
+  assert.equal(dup.origin.type, OriginType.DUPLICATE);
+  assert.equal(dup.origin.detail, '「A」');
+  const { entry: merged } = mergeEntries(lib, [a.id, b.id]);
+  assert.equal(merged.origin.type, OriginType.MERGE);
+  assert.equal(merged.origin.detail, '「A」、「B」');
+
+  const { library } = parseLibrary(serializeLibrary(lib));
+  assert.deepEqual(getEntry(library, b.id).origin, b.origin);
+  assert.equal(getEntry(library, b.id).origin.ref, '123');
+});
+
+test('來源記錄：舊資料視為未記錄，可手動修改', () => {
+  const text = JSON.stringify({ version: 1, entries: [{ id: 'x', pack: createPack({ label: 'X' }) }, { id: 'y', origin: { type: '亂寫' }, pack: createPack() }] });
+  const { library } = parseLibrary(text);
+  for (const e of library.entries) assert.equal(e.origin.type, OriginType.UNKNOWN);
+  assert.equal(describeOrigin(library.entries[0].origin), '未記錄');
+
+  const entry = getEntry(library, 'x');
+  setOrigin(entry, { type: OriginType.OTHER, detail: '朋友給的' });
+  assert.equal(entry.origin.edited, true);
+  assert.equal(describeOrigin(entry.origin), '其他：朋友給的');
+  assert.throws(() => setOrigin(entry, { type: 'nope' }), /未知的來源類型/);
+
+  // 類型不變時保留 ref，改變類型時清除
+  entry.origin = createOrigin(OriginType.WORKSHOP, '「W」', { ref: '9', at: 5 });
+  setOrigin(entry, { type: OriginType.WORKSHOP, detail: '改說明' });
+  assert.equal(entry.origin.ref, '9');
+  assert.equal(entry.origin.at, 5);
+  setOrigin(entry, { type: OriginType.IMPORT, detail: '' });
+  assert.equal(entry.origin.ref, undefined);
+  assert.equal(normalizeOrigin(entry.origin).detail, '');
 });

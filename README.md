@@ -30,6 +30,7 @@
 | 遊戲設定檔 `settings.json`（文字卡包欄位） | ✅ 支援 |
 | 桌面版：經同意後自動尋找並讀取本機的遊戲設定檔 | ✅ 支援（Windows／macOS／Linux） |
 | 桌面版：直接儲存回設定檔或另存新檔（覆寫前自動備份） | ✅ 支援 |
+| 桌面版：讀取 Steam 工作坊訂閱的卡包並顯示啟用狀態 | ✅ 支援（只讀，可複製到我的卡包） |
 
 匯入時新舊兩種格式都可以讀取，並會顯示偵測到的格式；匯出時可選擇新版或舊版，選擇會記在瀏覽器中。
 
@@ -100,6 +101,8 @@
 - 覆寫既有檔案前，會把原檔備份到桌面版的應用程式資料夾（Electron 的 `userData`）中的 `backups`，保留最新 20 份；儲存後的提示可按「顯示備份」。
 - 寫入時先寫到暫存檔再取代原檔，並確認內容是有效的遊戲設定檔，避免寫入中斷或內容錯誤而損毀原檔。
 - 從電腦讀取的設定檔會記住來源路徑，可在對話框中「重新讀取」（例如在遊戲中改過設定後）或「在資料夾中顯示」。
+- 按頂端的「工作坊卡包」可列出在 Steam 工作坊訂閱的卡包（與設定檔共用同一個同意）。編輯器會從 Steam 的 `libraryfolders.vdf` 找出所有遊戲庫，讀取 `<遊戲庫>/steamapps/workshop/content/2976890/<ID>/pack.json`；CrossOver／Wine 容器中的 Windows 路徑會透過 `dosdevices` 對應回本機路徑，Windows 則從登錄檔讀取 Steam 位置。找不到時可按「自行選擇資料夾…」（會記住，取消同意時一併忘記）。
+- 工作坊卡包只能讀取。開啟設定檔後會依 `selectedCommunityFileIds` 標示哪些卡包已在遊戲中啟用；要修改時按「複製到我的卡包」建立一份一般卡包；複製前的確認視窗會提醒尊重原作者的著作權，並附上開啟該卡包 Steam 工作坊頁面的連結。儲存或下載設定檔時，工作坊卡包的啟用狀態原樣保留。
 - 主程序只允許介面讀取「搜尋到的」或「使用者在系統對話框中親自選擇的」檔案。
 
 **檢查更新**：桌面版啟動時會向 GitHub 查詢最新的 Release（`js/update.js`），有新版本且已上傳這個平台的安裝檔時，在頁面上方顯示通知與下載連結；不會自動下載或安裝。可以「略過這個版本」，或在「檢查更新」對話框中手動檢查、關閉「啟動時自動檢查更新」（記在 Local Storage）。**版本號**：程式中不寫死版本號（`package.json` 只有 `0.0.0-dev` 佔位），由 CI 在建置時以 `scripts/build-version.mjs` 填入：推送 `v*` 標籤時為標籤的版本號（例如 `v0.1` → `0.1.0`）；其他建置為開發版本 `0.0.0-dev-<commit>`。開發版本與 `npm run desktop` 啟動時會在頁面上方提示「正在使用開發版本」，也不檢查更新。
@@ -129,6 +132,10 @@ xattr -dr com.apple.quarantine "/Applications/DisasterPR Editor.app"
 
 若 App 放在其他位置，請改成實際路徑（可以輸入 `xattr -dr com.apple.quarantine ` 後把 App 拖進終端機視窗）。
 
+### 卡包來源
+
+每個卡包會記錄最早是從哪裡來的，顯示在卡包資訊的「來源」：新建立、手動匯入（檔案名稱或貼上的內容）、遊戲設定檔（檔案與欄位）、Steam 工作坊（卡包名稱與 ID）、複製（來源卡包）、合併（各來源卡包）。之後編輯卡包內容不會改變來源；按一下「來源」可以手動修改類型與說明（例如補上原作者或網址）。舊版編輯器建立的卡包顯示為「未記錄」。
+
 ### 儲存
 
 所有卡包會自動儲存在瀏覽器的 Local Storage（鍵名 `disasterpr-editor:library`，開啟中的設定檔為 `disasterpr-editor:settings`），重新整理或關閉頁面都不會遺失，左側列表下方會顯示儲存狀態。
@@ -147,11 +154,13 @@ css/style.css       樣式（支援深色模式）
 js/cardpack.js      核心業務邏輯：單一卡包的解析、驗證、輸出（不依賴 DOM）
 js/library.js       多卡包管理與儲存（不依賴 DOM，儲存空間可替換）
 js/settings.js      遊戲設定檔的解析與輸出（不依賴 DOM）
+js/workshop.js      工作坊卡包（pack.json）轉換為一般卡包（不依賴 DOM）
 js/update.js        版本號與從 GitHub Releases 檢查新版本（桌面版與機器人共用）
 js/app.js           編輯器介面
 desktop/main.js     桌面版主程序（app:// 協定載入網頁介面、讀取設定檔的同意、儲存確認、檢查更新與 IPC）
 desktop/preload.cjs 桌面版預載腳本（提供 window.desktop）
 desktop/gamepaths.js 尋找遊戲設定檔位置（不依賴 Electron）
+desktop/workshop.js 尋找並讀取 Steam 工作坊卡包（不依賴 Electron）
 desktop/settingsfile.js 寫入設定檔、備份與驗證（不依賴 Electron）
 build/icon.png      桌面版圖示
 bot/                Discord 機器人（見 bot/README.md）
@@ -207,7 +216,7 @@ getActiveEntry(lib).pack.answers.push('新答案');
 saveLibrary(localStorage, lib);       // 空間不足時丟出 CardPackError
 ```
 
-主要 API：`createLibrary`、`addPack`、`getEntry`、`getActiveEntry`、`setActive`、`removeEntry`、`insertEntry`、`duplicateEntry`、`mergeEntries`、`touchEntry`、`serializeLibrary`、`parseLibrary`、`loadLibrary`、`saveLibrary`。讀取時損毀的單一卡包會被略過並回報數量。
+主要 API：`createLibrary`、`addPack`、`getEntry`、`getActiveEntry`、`setActive`、`removeEntry`、`insertEntry`、`duplicateEntry`、`mergeEntries`、`touchEntry`、`createOrigin`／`setOrigin`／`describeOrigin`（卡包來源，`OriginType`）、`serializeLibrary`、`parseLibrary`、`loadLibrary`、`saveLibrary`。讀取時損毀的單一卡包會被略過並回報數量。
 
 ## 設定檔模組 `js/settings.js`
 
@@ -220,7 +229,7 @@ pages[2] = packToPage(myPack);                      // 將卡包放入第 3 個�
 const text = buildSettings(doc, { pages, selected: [0, 2] }); // 其他設定逐字元保留
 ```
 
-主要 API：`parseSettings`、`buildSettings`、`pageToPack`、`packToPage`、`isEmptyPage`、`emptyPage`、`linkSettingsToLibrary`（將設定檔卡包加入卡包庫）、`resolveSlots`（依欄位對應產生輸出內容）、`assignPacksToSlots`（將多個卡包依序放入欄位，`AssignMode.REPLACE`／`AssignMode.FILL`）、`scanTopLevelMembers`、`unescapeNonAscii`。
+主要 API：`parseSettings`、`buildSettings`、`pageToPack`、`packToPage`、`isEmptyPage`、`emptyPage`、`linkSettingsToLibrary`（將設定檔卡包加入卡包庫）、`resolveSlots`（依欄位對應產生輸出內容）、`assignPacksToSlots`（將多個卡包依序放入欄位，`AssignMode.REPLACE`／`AssignMode.FILL`）、`scanTopLevelMembers`、`unescapeNonAscii`、`parseCommunitySelection`／`communityStatus`（工作坊卡包啟用清單，ID 以字串表示避免失去精度）。
 
 未知欄位（包含圖片卡包內容）會原樣保留，匯出時接在已知欄位之後，因此「匯入 → 不修改 → 匯出」會得到與原文完全相同的內容。
 

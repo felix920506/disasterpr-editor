@@ -64,6 +64,11 @@
       </div>
     </div>
     <ul class="pack-list" id="pack-list"></ul>
+    <div class="history-bar" role="group" aria-label="變更歷史">
+      <button type="button" id="btn-undo" disabled>↶ 復原</button>
+      <button type="button" id="btn-redo" disabled>↷ 重做</button>
+      <button type="button" id="btn-history" title="查看變更歷史，回到之前的任一步驟">變更歷史</button>
+    </div>
     <p class="save-status" id="save-status" role="status"></p>
   </aside>
 
@@ -462,6 +467,19 @@
         <span class="spacer"></span>
         <button value="close">取消</button>
         <button type="button" id="workshop-copy-confirm" class="primary">複製到我的卡包</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 變更歷史 -->
+  <dialog id="dlg-history" aria-labelledby="dlg-history-title">
+    <form method="dialog" class="dialog-body">
+      <h2 id="dlg-history-title">變更歷史</h2>
+      <p class="hint">最新的變更在最上面。點選任一步驟即可回到當時的狀態；回到較早的步驟後，仍可再點選較新的步驟重做。做了新的變更後，較新的步驟就會被取代。變更歷史只保留在目前的分頁，重新整理或關閉頁面後會清除，最多保留 100 步。</p>
+      <ol class="history-list" id="history-list"></ol>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button value="close">關閉</button>
       </div>
     </form>
   </dialog>

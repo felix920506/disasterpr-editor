@@ -164,3 +164,14 @@ test('來源記錄：舊資料視為未記錄，可手動修改', () => {
   assert.equal(entry.origin.ref, undefined);
   assert.equal(normalizeOrigin(entry.origin).detail, '');
 });
+
+test('序列化後再解析的卡包庫，再次序列化結果相同（變更歷史依此比較快照）', () => {
+  const l = lib.createLibrary();
+  lib.addPack(l, createPack({ label: 'A', answers: ['一', ' 二 '], questions: [{ segmentA: 'x', segmentB: '', segmentC: '' }] }));
+  const b = lib.addPack(l, createPack({ label: 'B' }), { importedStyle: 'raw', origin: createOrigin(OriginType.WORKSHOP, '「W」', { ref: '9' }) });
+  setOrigin(b, { type: OriginType.WORKSHOP, detail: '改過' });
+  b.pack.extra = { keep: true };
+  const text = lib.serializeLibrary({ ...l, activeId: null });
+  const again = lib.serializeLibrary({ ...lib.parseLibrary(text).library, activeId: null });
+  assert.equal(again, text);
+});
